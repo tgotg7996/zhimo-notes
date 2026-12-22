@@ -1,0 +1,190 @@
+1257 nodes 85 episodes 5 chapters OK
+P15 visible OK
+auto branch owner OK
+pressure OK
+fold OK
+undo and restore binding OK
+redo OK
+three brushes OK
+selection OK
+move selected OK
+resize selected OK
+whole erase OK
+partial erase OK
+dynamic overview 0.01918334 OK
+64x upper limit OK
+merge OK
+merge undo OK
+edit node OK
+undo edit OK
+samples 0 OK
+samples 1 OK
+samples 2 OK
+second target node visible OK
+drag to empty keeps linking OK
+cancel linking keeps selection OK
+tap arms linking OK
+tap bind preserves pos OK
+undo bind OK
+drag bind preserves pos OK
+fold old parent keeps target OK
+fold bound parent hides annotation OK
+unfold restores bound annotation OK
+bar copy OK
+bar copy undo OK
+bar detach preserves pos OK
+bar detach undo OK
+bar delete OK
+bar delete undo OK
+bar close OK
+restore leaf owner OK
+variable fountain OK
+pencil alpha OK
+fixed marker OK
+two pen keys only OK
+pen test stroke OK
+normal keyboard page key ignored OK
+third key disabled OK
+primary key to eraser OK
+whole eraser chip OK
+pixel eraser chip OK
+primary key back to pen OK
+middle key immediate to lasso OK
+middle key immediate back to pen OK
+pen panel testing on OK
+pen panel test mode captures key OK
+pen panel testing off on dismiss OK
+clip plain text parse OK
+clip html text+image parse OK
+clip data-uri image parse OK
+clip html-only fallback OK
+insert text item OK
+hitTest text item OK
+edit text item OK
+undo edit text item OK
+recolor text item OK
+scale text font proportionally OK
+paste as node OK
+undo paste as node OK
+paste inline image async OK
+text+pasted image disk persistence OK
+text+pasted image ZIP roundtrip OK
+adaptive launcher icon OK
+share text intent OK
+drag hover draw OK
+openClipStream file uri OK
+usb inbox cleaned up OK
+usb paste text and image inserted OK
+fountain 0% sensitivity monoline OK
+fountain 100% sensitivity dynamic range OK
+brush panel all 4 tools OK
+autoSpace expands gap for tall annotation OK
+autoSpace preserves downstream sibling spacing OK
+cascade shift expands gap above nB OK
+cascade shift moves downstream nC together OK
+bound annotation stays locked to nB OK
+solo shift moves nB and annotation OK
+solo shift keeps nC fixed OK
+manual offsets persisted on disk OK
+persisted layout positions restored OK
+reset manual offsets OK
+undo reset manual offsets OK
+row-end writing never moves anything 0.0 OK
+row-end writing stays on its row OK
+no collision no shift OK
+long note never moves while writing 0.0 OK
+long note has one owner OK
+settle keeps ink and rows above 0.0 OK
+next row clears the note, later gaps kept OK
+layout idempotent OK
+reopen restores identical screen 0.0 OK
+reopen after unsettled save matches 0.0 OK
+undo does not move the row OK
+undo collapses the reserved gap OK
+redo restores the same screen 0.0 OK
+row by row notes keep their rows OK
+quick underline stays with its title OK
+free ink keeps its place beside the row OK
+writing inside a manual gap pushes nothing OK
+manual adjust tracks the finger 0.0 OK
+far bound ink reserves nothing OK
+fold and undo restores layout OK
+live board defers spacing OK
+live board settles after pause OK
+live ink stays put on settle OK
+pen width monotonic OK
+daily pressure range is expressive OK
+tip zone only below pressure floor OK
+pressure inverse OK
+flick ends in a sharp tip 0.012756294 OK
+pressed end stays full 2.8087344 OK
+monoline has no taper OK
+tip extension bounded 2.399994 OK
+shape is repeatable OK
+corner kept sharp OK
+outline has no holes OK
+cut keeps real tip and adds none OK
+pen up changes nothing on screen OK
+hover azimuth points to pen tail OK
+missing tilt keeps last pose OK
+no wrap jump near pi OK
+default lower-right pose without tilt OK
+hover draws for every tool without side effects OK
+writing tools draw nothing but the shadow OK
+shadow tip sits on the landing point at every height 0.6277739 OK
+shadow deepens as the pen comes down OK
+shadow tip sharpens as the pen comes down OK
+shadow axis follows the pen body OK
+upright pen keeps a steady axis OK
+contact height self calibrates OK
+palm touch does not calibrate OK
+fast writing gaps stay free of shadow and redraws OK
+still quiet before the rest time OK
+rest hover fades in through middle states 0.61165625 OK
+rest hover reaches full shade OK
+leaving fades out through middle states 0.49999976 OK
+touch continues the fade from its current value OK
+fade out completes OK
+approach waits briefly OK
+approach appears quickly 0.5499259 OK
+pen down does not cut the shade OK
+pen down fades out smoothly 0.15357995 OK
+re-entering never jumps OK
+quiet time wins over a leftover shade OK
+eraser cue starts at once and fades in OK
+tool switch fades the old cue first OK
+tool switch fades the new cue in OK
+softer shade keeps a clear height gradient 27.0 OK
+shadow stretches steadily with tilt [5.4248, 7.281443, 8.368779, 14.363425, 24.795156, 37.11069, 55.85949, 67.3972] OK
+upright shadow is far shorter than at 55 degrees 10.29706 OK
+tip stays locked at every tilt OK
+standing the pen up shortens smoothly to the end 0.003396016 OK
+low slanted shadow closes in on the barrel width 10.456907 OK
+standing the pen up scatters the shadow wider 19.23755 OK
+scattered shadow gets fainter 0.5051546 OK
+lifting the pen widens and lightens the shadow 20.198975 OK
+scatter changes gradually with tilt OK
+tip rear scatters wider and fainter as the pen stands up 1.6314465 OK
+tip rear scatters wider and fainter as the pen lifts 1.8328149 OK
+only the very front stays distinct 27.0 OK
+shadow fades along the pen without a seam 0.8181818 OK
+tip widens into the barrel without a shoulder 1.7374997 OK
+pen down hides cue OK
+cue returns after pen up OK
+board keeps quiet right after a stroke OK
+stroke pending OK
+hover exit fades and layout stays deferred OK
+cue switch off OK
+cue switch persisted OK
+disk persistence OK
+image bound OK
+ZIP roundtrip with image OK
+50000 strokes x100 points layout + full preview ms=344
+normal zoom render median us=8040 p95 us=8527
+incremental stroke + render median us=2193 p95 us=2260
+stress append OK
+settle timing rows OK
+settle timing stroke pending OK
+settle timing moved rows OK
+settleNow 1257 nodes 50000 strokes us=31740 layout-only median us=17177
+
