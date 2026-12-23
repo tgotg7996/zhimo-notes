@@ -91,7 +91,7 @@ class BoardView extends View implements Tiles.Source {
                 mode = IGNORE;
                 invalidate();
                 performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-                a.textItemMenu(textItem);
+                a.nodes.textItemMenu(textItem);
                 return;
             }
             Node n = maps.hit(worldX, worldY, 8 / doc.zoom);
@@ -100,7 +100,7 @@ class BoardView extends View implements Tiles.Source {
                 nib.clear();
                 invalidate();
                 performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-                a.nodeMenu(n);
+                a.nodes.nodeMenu(n);
                 return;
             }
             if (!byFinger && tool != 5) return;
@@ -109,8 +109,8 @@ class BoardView extends View implements Tiles.Source {
             nib.clear();
             invalidate();
             performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-            if (textItem != null) a.textItemMenu(textItem);
-            else a.canvasMenu(worldX, worldY);
+            if (textItem != null) a.nodes.textItemMenu(textItem);
+            else a.nodes.canvasMenu(worldX, worldY);
         }
     };
 
@@ -142,7 +142,7 @@ class BoardView extends View implements Tiles.Source {
                 case DragEvent.ACTION_DROP:
                     dragHover = false;
                     invalidate();
-                    return a.handleDrop(event);
+                    return a.imports.handleDrop(event);
             }
             return false;
         });
@@ -168,7 +168,7 @@ class BoardView extends View implements Tiles.Source {
         if (doc.zoom <= 0 && getWidth() > 0) overview();
         else {
             invalidate();
-            a.status();
+            a.toolbar.status();
         }
     }
 
@@ -176,7 +176,7 @@ class BoardView extends View implements Tiles.Source {
         if (doc == null) return;
         reindex();
         invalidate();
-        a.status();
+        a.toolbar.status();
         a.changed();
     }
 
@@ -230,7 +230,7 @@ class BoardView extends View implements Tiles.Source {
         spaceDirty = false;
         if (!maps.autoSpace) return;
         if (!relayout(prefer != null && shown.contains(prefer) ? prefer : pickAnchor(), false)) return;
-        a.status();
+        a.toolbar.status();
         a.changed();
     }
 
@@ -242,7 +242,7 @@ class BoardView extends View implements Tiles.Source {
         maps.autoSpace = on;
         resetInkState();
         relayout(pickAnchor(), true);
-        a.status();
+        a.toolbar.status();
         a.changed();
     }
 
@@ -337,7 +337,7 @@ class BoardView extends View implements Tiles.Source {
         if (w <= 0 || h <= 0) return;
         if (doc != null) {
             if (doc.zoom <= 0 || (ow>0 && oh>0 && doc.zoom<.65f && (w>ow*1.35f || h>oh*1.35f))) overview();
-            else a.status();
+            else a.toolbar.status();
         }
     }
 
@@ -355,13 +355,13 @@ class BoardView extends View implements Tiles.Source {
         }
         for (Map.Entry<String, Float> e : size.entrySet()) {
             // 底图只求有，不为它单独解码一份小图
-            Bitmap b = mag > 1 ? a.anyImage(e.getKey()) : null;
+            Bitmap b = mag > 1 ? a.pictures.anyImage(e.getKey()) : null;
             s.pictures.put(e.getKey(), b != null ? b : picture(e.getKey(), e.getValue()));
         }
         return s;
     }
 
-    private Bitmap picture(String name, float side) { return a.image(name, Math.max(64, Math.min(4096, (int) side))); }
+    private Bitmap picture(String name, float side) { return a.pictures.image(name, Math.max(64, Math.min(4096, (int) side))); }
 
     @Override public void redraw() { postInvalidateOnAnimation(); }
 
@@ -623,7 +623,7 @@ class BoardView extends View implements Tiles.Source {
                 doc.cx = homeX;
                 doc.cy = homeY;
                 doc.zoom = homeZoom;
-                a.updateZoom();
+                a.toolbar.updateZoom();
             }
         }
         return true;
@@ -726,7 +726,7 @@ class BoardView extends View implements Tiles.Source {
             doc.zoom = clamp(startZoom * dist / startDist);
             doc.cx = worldX - ((e.getX(p) + e.getX(q)) / 2 - getWidth() / 2f) / scale();
             doc.cy = worldY - ((e.getY(p) + e.getY(q)) / 2 - getHeight() / 2f) / scale();
-            a.updateZoom();
+            a.toolbar.updateZoom();
             invalidate();
             return;
         }
@@ -798,7 +798,7 @@ class BoardView extends View implements Tiles.Source {
                 // 根节点的 ry 会被锚定修正，撤销只能用增量
                 if (n.parent == null) history.push(() -> n.ry += d, () -> n.ry -= d, null);
                 else history.push(() -> { n.ry = endRy; n.rx = endRx; }, () -> { n.ry = startRy; n.rx = startRx; }, ref);
-                a.status();
+                a.toolbar.status();
                 a.changed();
             }
         } else if (done == MENU) menu.finish(lastX,lastY,moved);
@@ -814,7 +814,7 @@ class BoardView extends View implements Tiles.Source {
                 Node owner = null;
                 for (int i = erasing.size() - 1; i >= 0 && owner == null; i--) owner = erasing.get(i).owner();
                 inkChanged(owner, PEN_SETTLE_MS);
-                a.status();
+                a.toolbar.status();
                 a.changed();
             }
             erasing = null;
@@ -831,7 +831,7 @@ class BoardView extends View implements Tiles.Source {
                 selected.add(top);
             }
             if (tapped && selected.isEmpty()) tap();
-            a.status();
+            a.toolbar.status();
         } else if (done == MOVE || done == SCALE) {
             putDown();
             if (moved) replaceSelected(it -> it.transform(anchorX, anchorY, factor, moveX, moveY));
@@ -869,7 +869,7 @@ class BoardView extends View implements Tiles.Source {
         Node n = maps.hit(worldX, worldY, 6 / doc.zoom);
         if (n == null) return;
         if (n.kids.isEmpty()) {
-            a.nodeMenu(n);
+            a.nodes.nodeMenu(n);
             return;
         }
         boolean old = n.collapsed;
@@ -914,7 +914,7 @@ class BoardView extends View implements Tiles.Source {
         inkChanged(it.owner, it.kind < 3 ? PEN_SETTLE_MS : OP_SETTLE_MS);
         history.push(Collections.singletonList(c));
         invalidate();
-        a.status();
+        a.toolbar.status();
         a.changed();
     }
 
@@ -991,7 +991,7 @@ class BoardView extends View implements Tiles.Source {
         if (ref == null || !shown.contains(ref)) { refresh(); return; }
         resetInkState();
         relayout(ref, true);
-        a.status();
+        a.toolbar.status();
         a.changed();
     }
 
@@ -1018,7 +1018,7 @@ class BoardView extends View implements Tiles.Source {
         for (int i = 0; i < c.changes.size() && owner == null; i++) owner = c.changes.get(i).owner();
         inkChanged(owner, OP_SETTLE_MS);
         invalidate();
-        a.status();
+        a.toolbar.status();
         a.changed();
     }
 
@@ -1049,7 +1049,7 @@ class BoardView extends View implements Tiles.Source {
         selected.removeIf(it -> !slots.has(it));
         history.push(Collections.singletonList(c));
         invalidate();
-        a.status();
+        a.toolbar.status();
         a.changed();
     }
 
@@ -1070,7 +1070,7 @@ class BoardView extends View implements Tiles.Source {
         selected.clear();
         selected.addAll(c.add);
         history.push(Collections.singletonList(c));
-        invalidate(); a.status(); a.changed();
+        invalidate(); a.toolbar.status(); a.changed();
     }
 
     void resetNodeOffset(Node n) {
@@ -1145,7 +1145,7 @@ class BoardView extends View implements Tiles.Source {
         menu.reset();
         selected.clear();
         selected.add(target);
-        a.status();
+        a.toolbar.status();
         invalidate();
     }
 
@@ -1174,7 +1174,7 @@ class BoardView extends View implements Tiles.Source {
         if (selected.isEmpty()) menu.reset();
         history.push(Collections.singletonList(c));
         invalidate();
-        a.status();
+        a.toolbar.status();
         a.changed();
     }
 
@@ -1204,7 +1204,7 @@ class BoardView extends View implements Tiles.Source {
         menu.reset();
         selected.clear();
         if (slots.has(it)) selected.add(it);
-        a.status();
+        a.toolbar.status();
         invalidate();
     }
 
@@ -1234,7 +1234,7 @@ class BoardView extends View implements Tiles.Source {
         menu.reset();
         selected.clear();
         if (slots.has(it)) selected.add(it);
-        a.status();
+        a.toolbar.status();
         invalidate();
         return it;
     }
@@ -1266,7 +1266,7 @@ class BoardView extends View implements Tiles.Source {
 
     private void viewChanged() {
         invalidate();
-        a.status();
+        a.toolbar.status();
         a.changed();
     }
 

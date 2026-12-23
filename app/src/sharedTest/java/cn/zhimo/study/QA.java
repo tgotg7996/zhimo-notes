@@ -149,8 +149,8 @@ public class QA extends Instrumentation {
           tmpDoc.roots.add(new Node("QA Root"));
           a.openDoc(tmpDoc,false);
           a.penKeys.reset();
-          check(PenKeys.COUNT==2&&a.quick.length==2,"two pen keys only");
-          a.useTool(0);
+          check(PenKeys.COUNT==2&&a.toolbar.quick.length==2,"two pen keys only");
+          a.toolbar.useTool(0);
           BoardView ab=a.board;
           lineOn(ab,0,260,260,360,260);
           check(ab.doc.items.size()==1,"pen test stroke");
@@ -163,11 +163,11 @@ public class QA extends Instrumentation {
           check(!a.penKeys.key(third310)&&!a.penKeys.key(third193),"third key disabled");
           // Primary pen key toggles eraser <-> pen + shows pixel/whole chips
           sendKey(308,now,80);
-          check(ab.tool==3&&a.pixel.getVisibility()==View.VISIBLE&&a.stroke.getVisibility()==View.VISIBLE,"primary key to eraser");
-          a.eraser(true);
-          check(ab.whole&&a.stroke.isSelected()&&!a.pixel.isSelected(),"whole eraser chip");
-          a.eraser(false);
-          check(!ab.whole&&a.pixel.isSelected()&&!a.stroke.isSelected(),"pixel eraser chip");
+          check(ab.tool==3&&a.toolbar.pixel.getVisibility()==View.VISIBLE&&a.toolbar.stroke.getVisibility()==View.VISIBLE,"primary key to eraser");
+          a.toolbar.eraser(true);
+          check(ab.whole&&a.toolbar.stroke.isSelected()&&!a.toolbar.pixel.isSelected(),"whole eraser chip");
+          a.toolbar.eraser(false);
+          check(!ab.whole&&a.toolbar.pixel.isSelected()&&!a.toolbar.stroke.isSelected(),"pixel eraser chip");
           sendKey(308,now+150,80);
           check(ab.tool==0,"primary key back to pen");
           // Secondary pen key switches IMMEDIATELY (zero double-tap delay) to lasso and back
@@ -228,13 +228,13 @@ public class QA extends Instrumentation {
           check(Math.abs(curText.width-oldFont*1.5f)<.02f,"scale text font proportionally");
           // Paste text as mind-map node + undo
           int oldKids=tmpDoc.roots.get(0).kids.size();
-          a.addPastedNode("动态分区分配",200,200,tmpDoc.roots.get(0));
+          a.imports.addPastedNode("动态分区分配",200,200,tmpDoc.roots.get(0));
           check(tmpDoc.roots.get(0).kids.size()==oldKids+1,"paste as node");
           ab.undo();
           check(tmpDoc.roots.get(0).kids.size()==oldKids,"undo paste as node");
           // Import image bytes from clipboard
           int beforeImg=ab.doc.items.size();
-          a.importImageBytes(pData.inlineImages.get(0),300,220,tmpDoc.roots.get(0));
+          a.imports.importImageBytes(pData.inlineImages.get(0),300,220,tmpDoc.roots.get(0));
         });
         SystemClock.sleep(500);
         ui(()->{
@@ -275,7 +275,7 @@ public class QA extends Instrumentation {
           Intent shareTxt=new Intent(Intent.ACTION_SEND);
           shareTxt.setType("text/plain");
           shareTxt.putExtra(Intent.EXTRA_TEXT,"页面置换算法：LRU 与 Clock");
-          a.handleShareIntent(shareTxt);
+          a.imports.handleShareIntent(shareTxt);
           check(a.board.doc.items.size()==beforeShare+1&&a.board.doc.items.get(beforeShare).kind==4,"share text intent");
           a.board.dragHover=true;a.board.draw(cv);a.board.dragHover=false;
           check(!a.board.dragHover,"drag hover draw");
@@ -284,7 +284,7 @@ public class QA extends Instrumentation {
           try{
             Bitmap sBmp=Bitmap.createBitmap(12,12,Bitmap.Config.ARGB_8888);sBmp.eraseColor(Color.GREEN);
             try(FileOutputStream fos=new FileOutputStream(tmpImg)){sBmp.compress(Bitmap.CompressFormat.PNG,100,fos);}
-            try(InputStream in=a.openClipStream(android.net.Uri.fromFile(tmpImg))){check(in!=null&&in.read()>=0,"openClipStream file uri");}
+            try(InputStream in=a.imports.openClipStream(android.net.Uri.fromFile(tmpImg))){check(in!=null&&in.read()>=0,"openClipStream file uri");}
           }finally{tmpImg.delete();}
           // USB_PASTE inbox text & image
           File inbox=new File(a.getExternalCacheDir(),"inbox");inbox.mkdirs();
@@ -293,8 +293,8 @@ public class QA extends Instrumentation {
           File uImg=new File(inbox,"qa_usb.png");
           Bitmap uBmp=Bitmap.createBitmap(24,18,Bitmap.Config.ARGB_8888);uBmp.eraseColor(Color.MAGENTA);
           try(FileOutputStream fos=new FileOutputStream(uImg)){uBmp.compress(Bitmap.CompressFormat.PNG,100,fos);}
-          a.handleShareIntent(new Intent(MainActivity.ACTION_USB_PASTE).putExtra("file","qa_usb.txt"));
-          a.handleShareIntent(new Intent(MainActivity.ACTION_USB_PASTE).putExtra("file","qa_usb.png"));
+          a.imports.handleShareIntent(new Intent(MainActivity.ACTION_USB_PASTE).putExtra("file","qa_usb.txt"));
+          a.imports.handleShareIntent(new Intent(MainActivity.ACTION_USB_PASTE).putExtra("file","qa_usb.png"));
         });
         SystemClock.sleep(500);
         ui(()->{
@@ -614,7 +614,7 @@ public class QA extends Instrumentation {
           check(v.settling(),"stroke pending");long hold=SystemClock.uptimeMillis();
           hover(v,MotionEvent.ACTION_HOVER_EXIT,902,500,.6f,-.7f,1f,now+90);check(!h.inside&&v.settling(),"hover exit fades and layout stays deferred");
           h.toggle(false);hover(v,MotionEvent.ACTION_HOVER_ENTER,902,500,.6f,-.7f,.2f,now+120);check(!h.inside&&h.shade==0f,"cue switch off");h.toggle(true);v.pinned=null;v.sensitivity=.65f;
-          a.saveBrushPrefs();check(a.getPreferences(Context.MODE_PRIVATE).getBoolean("hoverCue",false),"cue switch persisted");
+          a.toolbar.saveBrushPrefs();check(a.getPreferences(Context.MODE_PRIVATE).getBoolean("hoverCue",false),"cue switch persisted");
           PenPanel pp=new PenPanel(a,a.penKeys);pp.show();pp.dismiss();
         });
         Doc copy=Store.snapshot(d);

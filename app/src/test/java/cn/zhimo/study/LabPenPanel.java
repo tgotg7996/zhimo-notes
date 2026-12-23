@@ -11,6 +11,6 @@ public class LabPenPanel {
     root.measure(View.MeasureSpec.makeMeasureSpec(1500,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(2000,View.MeasureSpec.EXACTLY));root.layout(0,0,1500,2000);
     Bitmap m=Bitmap.createBitmap(1500,2000,Bitmap.Config.ARGB_8888);m.eraseColor(0xffcccccc);root.draw(new Canvas(m));
     try(FileOutputStream o=new FileOutputStream(System.getProperty("out")+"/penpanel.png")){m.compress(Bitmap.CompressFormat.PNG,100,o);}
-    a.board.hover.depth=1.4f;a.saveBrushPrefs();Assert.assertEquals(1.4f,a.getPreferences(0).getFloat("hoverDepth",0),.001f);
+    a.board.hover.depth=1.4f;a.toolbar.saveBrushPrefs();Assert.assertEquals(1.4f,a.getPreferences(0).getFloat("hoverDepth",0),.001f);
     p.dismiss();}
 }

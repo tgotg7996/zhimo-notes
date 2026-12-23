@@ -550,7 +550,7 @@ class Updater {
         v.setGravity(Gravity.CENTER);
         v.setMinWidth(a.dp(64));
         v.setPadding(a.dp(14), 0, a.dp(14), 0);
-        v.setBackground(a.round(fill));
+        v.setBackground(a.toolbar.round(fill));
         ((GradientDrawable) v.getBackground()).setCornerRadius(a.dp(22));
         v.setOnClickListener(x -> action.run());
         capsule.addView(v, new LinearLayout.LayoutParams(-2, a.dp(44)));

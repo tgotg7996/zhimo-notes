@@ -74,13 +74,13 @@ final class BrushPanel extends Dialog {
 
     @Override
     protected void onStop() {
-        a.saveBrushPrefs();
-        a.status();
+        a.toolbar.saveBrushPrefs();
+        a.toolbar.status();
         super.onStop();
     }
 
     private float currentWidth() {
-        return tool == 3 ? a.board.eraserSize : a.widths[tool];
+        return tool == 3 ? a.board.eraserSize : a.toolbar.widths[tool];
     }
 
     private void applyWidth(float v) {
@@ -88,18 +88,18 @@ final class BrushPanel extends Dialog {
         if (tool == 3) {
             a.board.eraserSize = v;
         } else {
-            a.widths[tool] = v;
+            a.toolbar.widths[tool] = v;
             if (a.board.tool == tool) a.board.width = v;
         }
-        a.saveBrushPrefs();
-        a.status();
+        a.toolbar.saveBrushPrefs();
+        a.toolbar.status();
         syncUi();
     }
 
     private void applySensitivity(float s) {
         a.board.sensitivity = Math.max(0f, Math.min(1f, s));
-        a.saveBrushPrefs();
-        a.status();
+        a.toolbar.saveBrushPrefs();
+        a.toolbar.status();
         syncUi();
     }
 
@@ -118,7 +118,7 @@ final class BrushPanel extends Dialog {
                 super.onMeasure(widthSpec, heightSpec);
             }
         };
-        scroll.setBackground(a.round(Color.WHITE));
+        scroll.setBackground(a.toolbar.round(Color.WHITE));
         scroll.setClipToOutline(true);
         root.addView(scroll, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL));
@@ -227,8 +227,8 @@ final class BrushPanel extends Dialog {
             modeSwitch.setChecked(a.board.whole);
             modeSwitch.setOnCheckedChangeListener((btn, checked) -> {
                 a.board.whole = checked;
-                a.saveBrushPrefs();
-                a.status();
+                a.toolbar.saveBrushPrefs();
+                a.toolbar.status();
             });
             eraseCard.addView(modeSwitch, block(0));
             body.addView(eraseCard, block(12));
@@ -241,7 +241,7 @@ final class BrushPanel extends Dialog {
         done.setGravity(Gravity.CENTER);
         done.setMinHeight(a.dp(44));
         done.setBackground(new RippleDrawable(
-                ColorStateList.valueOf(0x33FFFFFF), a.round(MainActivity.BLUE), null));
+                ColorStateList.valueOf(0x33FFFFFF), a.toolbar.round(MainActivity.BLUE), null));
         done.setOnClickListener(v -> dismiss());
         body.addView(done, block(14));
         return root;
@@ -281,7 +281,7 @@ final class BrushPanel extends Dialog {
         c.setOrientation(LinearLayout.VERTICAL);
         int p = a.dp(14);
         c.setPadding(p, p, p, p);
-        c.setBackground(a.round(CARD));
+        c.setBackground(a.toolbar.round(CARD));
         return c;
     }
 
@@ -304,7 +304,7 @@ final class BrushPanel extends Dialog {
     private void styleChip(TextView v, boolean active) {
         v.setTextColor(active ? Color.WHITE : MainActivity.INK);
         v.setBackground(new RippleDrawable(
-                ColorStateList.valueOf(0x333B6EA8), a.round(active ? MainActivity.BLUE : Color.WHITE), null));
+                ColorStateList.valueOf(0x333B6EA8), a.toolbar.round(active ? MainActivity.BLUE : Color.WHITE), null));
     }
 
     private LinearLayout.LayoutParams block(int topDp) {
@@ -367,7 +367,7 @@ final class BrushPanel extends Dialog {
         }
 
         private void play(Canvas c, float[] key, float ox, float oy, float kx, float ky, float den) {
-            nib.begin(tool, a.widths[tool], a.board.sensitivity, 1f, den);
+            nib.begin(tool, a.toolbar.widths[tool], a.board.sensitivity, 1f, den);
             float time = 0f;
             int n = key.length / 4;
             for (int i = 0; i < n - 1; i++) {

@@ -55,7 +55,7 @@ public class LabErase {
         Canvas ic = new Canvas(img); ic.drawColor(0xffe8e8e8);
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG); p.setTextSize(34);
         for (int y = 40; y < 1276; y += 44) ic.drawText("semaphore plate = 1;   P(mutex); 从盘中取出苹果; V(mutex);", 30, y, p);
-        for (int s : new int[]{256, 512, 1024, 2048, 4096}) a.cache.put("pic@" + s, img);
+        for (int s : new int[]{256, 512, 1024, 2048, 4096}) a.pictures.cache.put("pic@" + s, img);
         Item pic = new Item(); pic.kind = 3; pic.image = "pic"; pic.owner = n; pic.x = n.x + n.w + 60; pic.y = n.y - 160; pic.w = 640; pic.h = 324; pic.rebind(n); pic.update(); d.items.add(pic);
         Random r = new Random(3);
         float k = 2.5f * zoom;
