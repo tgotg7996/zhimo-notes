@@ -6,8 +6,6 @@ import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.os.SystemClock;
-import android.text.Layout;
-import android.text.StaticLayout;
 import android.text.TextPaint;
 import android.view.DragEvent;
 import android.view.HapticFeedbackConstants;
@@ -32,12 +30,6 @@ class BoardView extends View implements Tiles.Source {
     Node pinned;
     ArrayList<Item> selected = new ArrayList<>();
 
-    private static class Change {
-        ArrayList<Item> del = new ArrayList<>(), add = new ArrayList<>();
-        ArrayList<Integer> delAt = new ArrayList<>(), addAt = new ArrayList<>();
-    }
-    private static class Cmd { Runnable f, b; ArrayList<Change> changes; Node ref; }
-
     private final MainActivity a;
     private final Ink ink = new Ink();
     private final Nib nib = new Nib();
@@ -47,12 +39,13 @@ class BoardView extends View implements Tiles.Source {
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Paint cardPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final TextPaint textPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG | Paint.LINEAR_TEXT_FLAG);
-    private final ArrayList<Cmd> undos = new ArrayList<>(), redos = new ArrayList<>();
+    private final History history = new History();
     private final SpatialIndex slots = new SpatialIndex();
     private final HashSet<Node> shown = new HashSet<>();
+    private final Ownership ownership = new Ownership(maps, shown, slots);
     /** 正被拖动或缩放的对象：画面缓存里没有它们，由 onDraw 直接画在手势位置上。 */
     private final Set<Item> lifted = Collections.newSetFromMap(new IdentityHashMap<Item, Boolean>());
-    private final RectF view = new RectF(), content = new RectF(), tmp = new RectF(), box = new RectF(), band = new RectF();
+    private final RectF view = new RectF(), content = new RectF(), box = new RectF(), band = new RectF();
     private boolean contentDirty = true;
     final Tiles tiles = new Tiles(this);
     private final Scene scene = new Scene();
@@ -72,15 +65,13 @@ class BoardView extends View implements Tiles.Source {
     private float anchorX, anchorY, factor = 1, moveX, moveY;
     private Node dragNode, dragRefNode;
     private float dragStartScreenY, dragStartRy, dragStartRx, dragStartOffset, dragDeltaY;
-    private ArrayList<Change> erasing;
+    private ArrayList<History.Change> erasing;
     private long penUp, lastTime;
-    // 一段连续书写（run）只有一个归属；书写期间绝不重排，停笔后由 settleTask 统一让位
-    private static final int RUN_MS = 2500, SWITCH_MS = 1000, PEN_SETTLE_MS = 1500, OP_SETTLE_MS = 500, HOVER_MS = 700;
-    private static final float ROW_TIGHT = 48f, ROW_REACH = 240f;
-    private Node inkOwner, settleAnchor;
-    private boolean runLive, spaceDirty;
+    // 书写期间绝不重排，停笔后由 settleTask 统一让位
+    private static final int PEN_SETTLE_MS = 1500, OP_SETTLE_MS = 500, HOVER_MS = 700;
+    private Node settleAnchor;
+    private boolean spaceDirty;
     private long strokeGap, quietUntil;
-    private final RectF lastRect = new RectF(), runArea = new RectF();
     private final Runnable settleTask = new Runnable() {
         public void run() {
             if (!spaceDirty || doc == null) return;
@@ -164,8 +155,7 @@ class BoardView extends View implements Tiles.Source {
         doc = d;
         lifted.clear();
         tiles.reset();
-        undos.clear();
-        redos.clear();
+        history.clear();
         selected.clear();
         pinned = null;
         settleAnchor = null;
@@ -193,8 +183,7 @@ class BoardView extends View implements Tiles.Source {
     private void resetInkState() {
         removeCallbacks(settleTask);
         spaceDirty = false;
-        runLive = false;
-        inkOwner = null;
+        ownership.reset();
     }
 
     private Node savedAnchor() {
@@ -229,12 +218,6 @@ class BoardView extends View implements Tiles.Source {
         hold(delay);
         removeCallbacks(settleTask);
         postDelayed(settleTask, delay);
-    }
-
-    private static Node ownerOf(Change c) {
-        for (Item it : c.add) if (it.owner != null) return it.owner;
-        for (Item it : c.del) if (it.owner != null) return it.owner;
-        return null;
     }
 
     /** 立即完成待处理的自动避让。书写/拖动途中调用是空操作。 */
@@ -274,7 +257,7 @@ class BoardView extends View implements Tiles.Source {
         Node n = settleAnchor;
         if (n != null && shown.contains(n)) {
             if (RectF.intersects(v, new RectF(n.x, n.y - n.h / 2, n.x + n.w, n.y + n.h / 2))) return n;
-            if (n == inkOwner && RectF.intersects(v, lastRect)) return n;
+            if (n == ownership.owner() && RectF.intersects(v, ownership.last())) return n;
         }
         Node best = null;
         double distance = Double.MAX_VALUE;
@@ -294,7 +277,7 @@ class BoardView extends View implements Tiles.Source {
             at[i * 2] = before.get(i).x;
             at[i * 2 + 1] = before.get(i).y;
         }
-        Node run = inkOwner;
+        Node run = ownership.owner();
         float runY = run == null ? 0f : run.y;
         float residual = maps.layout(doc, anchor, anchor == null ? 0f : anchor.y);
         boolean moved = force || before.size() != maps.shown.size();
@@ -305,10 +288,7 @@ class BoardView extends View implements Tiles.Source {
         if (!moved) return false;
         rebuild();
         doc.cy += residual;
-        if (run != null) {
-            lastRect.offset(0, run.y - runY);
-            runArea.offset(0, run.y - runY);
-        }
+        if (run != null) ownership.shift(run.y - runY);
         invalidate();
         return true;
     }
@@ -816,8 +796,8 @@ class BoardView extends View implements Tiles.Source {
             if (Math.abs(endRy - startRy) > 0.2f || Math.abs(endRx - startRx) > 0.2f) {
                 final float d = endRy - startRy;
                 // 根节点的 ry 会被锚定修正，撤销只能用增量
-                if (n.parent == null) push(() -> n.ry += d, () -> n.ry -= d, null, null);
-                else push(() -> { n.ry = endRy; n.rx = endRx; }, () -> { n.ry = startRy; n.rx = startRx; }, null, ref);
+                if (n.parent == null) history.push(() -> n.ry += d, () -> n.ry -= d, null);
+                else history.push(() -> { n.ry = endRy; n.rx = endRx; }, () -> { n.ry = startRy; n.rx = startRx; }, ref);
                 a.status();
                 a.changed();
             }
@@ -830,9 +810,9 @@ class BoardView extends View implements Tiles.Source {
             else if (!adjustNodes) tap();
         } else if (done == ERASE) {
             if (!erasing.isEmpty()) {
-                push(null, null, erasing, null);
+                history.push(erasing);
                 Node owner = null;
-                for (int i = erasing.size() - 1; i >= 0 && owner == null; i--) owner = ownerOf(erasing.get(i));
+                for (int i = erasing.size() - 1; i >= 0 && owner == null; i--) owner = erasing.get(i).owner();
                 inkChanged(owner, PEN_SETTLE_MS);
                 a.status();
                 a.changed();
@@ -909,74 +889,18 @@ class BoardView extends View implements Tiles.Source {
         it.pts = Arrays.copyOf(nib.pts, nib.size * 3);
         it.update();
         RectF r = it.world();
-        Node owner = chooseOwner(r, it.pts[1]);
+        Node owner = ownership.choose(r, it.pts[1], strokeGap, doc.zoom, pinned);
         if (owner != null) it.rebind(owner);
         lastTime = time;
         nib.clear();
         append(it, true);
     }
 
-    private static boolean near(RectF p, RectF q, float x, float y) {
-        return p.left - x < q.right && q.left < p.right + x && p.top - y < q.bottom && q.top < p.bottom + y;
-    }
-
-    /** r 为世界坐标包围盒，startY 为起笔 y。规则顺序见规范 4.2，不要调换。 */
-    private Node chooseOwner(RectF r, float startY) {
-        if (pinned != null && shown.contains(pinned)) {
-            runLive = false;
-            inkOwner = pinned;
-            lastRect.set(r);
-            return pinned;
-        }
-        float u = Math.max(.6f, Math.min(4f, 1f / doc.zoom));
-        Node title = maps.titleAt(r);
-        // 单笔划线/圈注标题：这一笔归标题，不打断当前段
-        if (title != null && r.width() >= Math.max(40f, title.w * .35f)) return title;
-        Node row = maps.rowAt(r.left, r.height() > 40f ? startY : r.centerY(), ROW_REACH);
-        boolean tight = row != null && r.left - row.x - row.w <= ROW_TIGHT;
-        Node target = title != null ? title : tight ? row : null;
-        if (runLive && (inkOwner == null || shown.contains(inkOwner))
-                && strokeGap <= RUN_MS && near(runArea, r, 64 * u, 48 * u)) {
-            boolean word = near(lastRect, r, 48 * u, 12 * u);
-            boolean leave = target != null && target != inkOwner && !word
-                    && (strokeGap > SWITCH_MS || r.centerX() < runArea.left - 24 * u);
-            if (!leave) {
-                runArea.union(r);
-                lastRect.set(r);
-                return inkOwner;
-            }
-        }
-        Node owner = target;
-        if (owner == null) {
-            Slot s = neighbor(r, 64 * u, 40 * u);
-            if (s != null) owner = s.it.owner;
-            else if (row != null) owner = row;
-            else owner = maps.nearest(r.centerX(), r.centerY());
-        }
-        runLive = true;
-        inkOwner = owner;
-        runArea.set(r);
-        lastRect.set(r);
-        return owner;
-    }
-
-    private Slot neighbor(RectF r, float dx, float dy) {
-        Slot best = null;
-        float distance = Float.MAX_VALUE;
-        for (Slot s : slots.query(new RectF(r.left - dx, r.top - dy, r.right + dx, r.bottom + dy))) {
-            float x = Math.max(0, Math.max(s.r.left - r.right, r.left - s.r.right));
-            float y = Math.max(0, Math.max(s.r.top - r.bottom, r.top - s.r.bottom));
-            float d = x * x + y * y;
-            if (d <= distance) { distance = d; best = s; }
-        }
-        return best;
-    }
-
     private void append(Item it) { append(it, false); }
 
     /** live：就是刚写完、已经在湿墨层里的那一笔，不必再画。 */
     private void append(Item it, boolean live) {
-        Change c = new Change();
+        History.Change c = new History.Change();
         c.add.add(it);
         c.addAt.add(doc.items.size());
         boolean wetted = live && tiles.steady(scale());
@@ -988,9 +912,7 @@ class BoardView extends View implements Tiles.Source {
             ink.prepare(it);
         }
         inkChanged(it.owner, it.kind < 3 ? PEN_SETTLE_MS : OP_SETTLE_MS);
-        ArrayList<Change> list = new ArrayList<>();
-        list.add(c);
-        push(null, null, list, null);
+        history.push(Collections.singletonList(c));
         invalidate();
         a.status();
         a.changed();
@@ -1004,7 +926,7 @@ class BoardView extends View implements Tiles.Source {
             ArrayList<Item> rest = ink.cut(s.it, x1, y1, x2, y2, r, whole);
             int at = rest == null ? -1 : doc.items.lastIndexOf(s.it);
             if (at < 0) continue;
-            Change c = new Change();
+            History.Change c = new History.Change();
             c.del.add(s.it);
             c.delAt.add(at);
             for (int i = 0; i < rest.size(); i++) {
@@ -1016,10 +938,10 @@ class BoardView extends View implements Tiles.Source {
         }
     }
 
-    private void apply(Change c, boolean reverse) { apply(c, reverse, true); }
+    private void apply(History.Change c, boolean reverse) { apply(c, reverse, true); }
 
     /** redraw：画面上对应的地方需要补画。 */
-    private void apply(Change c, boolean reverse, boolean redraw) {
+    private void apply(History.Change c, boolean reverse, boolean redraw) {
         ArrayList<Item> out = reverse ? c.add : c.del, in = reverse ? c.del : c.add;
         ArrayList<Integer> outAt = reverse ? c.addAt : c.delAt, inAt = reverse ? c.delAt : c.addAt;
         for (int i = out.size() - 1; i >= 0; i--) {
@@ -1054,17 +976,6 @@ class BoardView extends View implements Tiles.Source {
         return r;
     }
 
-    private void push(Runnable f, Runnable b, ArrayList<Change> changes, Node ref) {
-        Cmd c = new Cmd();
-        c.f = f;
-        c.b = b;
-        c.changes = changes;
-        c.ref = ref;
-        undos.add(c);
-        if (undos.size() > 300) undos.remove(0);
-        redos.clear();
-    }
-
     void edit(Runnable forward, Runnable backward) { edit(forward, backward, null); }
 
     /** ref 非空时，结构变化前后 ref 的世界坐标和屏幕位置不变。 */
@@ -1072,7 +983,7 @@ class BoardView extends View implements Tiles.Source {
         if (doc == null) return;
         settleNow(ref);
         forward.run();
-        push(forward, backward, null, ref);
+        history.push(forward, backward, ref);
         structureChanged(ref);
     }
 
@@ -1084,29 +995,27 @@ class BoardView extends View implements Tiles.Source {
         a.changed();
     }
 
-    void undo() { history(undos, redos, true); }
-    void redo() { history(redos, undos, false); }
-    boolean canUndo() { return !undos.isEmpty(); }
-    boolean canRedo() { return !redos.isEmpty(); }
+    void undo() { if (doc != null && canUndo()) travel(true); }
+    void redo() { if (doc != null && canRedo()) travel(false); }
+    boolean canUndo() { return history.canUndo(); }
+    boolean canRedo() { return history.canRedo(); }
 
-    private void history(ArrayList<Cmd> from, ArrayList<Cmd> to, boolean reverse) {
-        if (doc == null || from.isEmpty()) return;
+    private void travel(boolean reverse) {
         if (mode != NONE) cancel();
         menu.reset();
-        Cmd c = from.remove(from.size() - 1);
-        to.add(c);
+        History.Step c = reverse ? history.undo() : history.redo();
         selected.clear();
-        runLive = false;
+        ownership.stop();
         if (c.changes == null) {
             settleNow(c.ref);
-            (reverse ? c.b : c.f).run();
+            (reverse ? c.backward : c.forward).run();
             structureChanged(c.ref);
             return;
         }
         for (int i = 0; i < c.changes.size(); i++)
             apply(c.changes.get(reverse ? c.changes.size() - 1 - i : i), reverse);
         Node owner = null;
-        for (int i = 0; i < c.changes.size() && owner == null; i++) owner = ownerOf(c.changes.get(i));
+        for (int i = 0; i < c.changes.size() && owner == null; i++) owner = c.changes.get(i).owner();
         inkChanged(owner, OP_SETTLE_MS);
         invalidate();
         a.status();
@@ -1119,7 +1028,7 @@ class BoardView extends View implements Tiles.Source {
         if (doc == null || selected.isEmpty()) return;
         Set<Item> set = Collections.newSetFromMap(new IdentityHashMap<Item, Boolean>());
         set.addAll(selected);
-        Change c = new Change();
+        History.Change c = new History.Change();
         for (int i = 0; i < doc.items.size(); i++) {
             Item old = doc.items.get(i);
             if (!set.contains(old)) continue;
@@ -1134,13 +1043,11 @@ class BoardView extends View implements Tiles.Source {
             }
         }
         apply(c, false);
-        inkChanged(ownerOf(c), OP_SETTLE_MS);
+        inkChanged(c.owner(), OP_SETTLE_MS);
         selected.clear();
         selected.addAll(c.add);
         selected.removeIf(it -> !slots.has(it));
-        ArrayList<Change> list = new ArrayList<>();
-        list.add(c);
-        push(null, null, list, null);
+        history.push(Collections.singletonList(c));
         invalidate();
         a.status();
         a.changed();
@@ -1150,7 +1057,7 @@ class BoardView extends View implements Tiles.Source {
 
     void copySelected(){
         if(selected.isEmpty())return;
-        Change c=new Change();
+        History.Change c=new History.Change();
         float step=24/doc.zoom;
         for(Item it:selected){
             Item copy=it.copy();
@@ -1159,12 +1066,10 @@ class BoardView extends View implements Tiles.Source {
             c.add.add(copy);
         }
         apply(c,false);
-        inkChanged(ownerOf(c), OP_SETTLE_MS);
+        inkChanged(c.owner(), OP_SETTLE_MS);
         selected.clear();
         selected.addAll(c.add);
-        ArrayList<Change> changes=new ArrayList<>();
-        changes.add(c);
-        push(null,null,changes,null);
+        history.push(Collections.singletonList(c));
         invalidate(); a.status(); a.changed();
     }
 
@@ -1248,7 +1153,7 @@ class BoardView extends View implements Tiles.Source {
         if (doc == null || target == null) return;
         int at = doc.items.indexOf(target);
         if (at < 0) return;
-        Change c = new Change();
+        History.Change c = new History.Change();
         c.del.add(target);
         c.delAt.add(at);
         Item replacement = null;
@@ -1260,16 +1165,14 @@ class BoardView extends View implements Tiles.Source {
             c.addAt.add(at);
         }
         apply(c, false);
-        inkChanged(ownerOf(c), OP_SETTLE_MS);
+        inkChanged(c.owner(), OP_SETTLE_MS);
         int selAt = selected.indexOf(target);
         if (selAt >= 0) {
             if (replacement != null && slots.has(replacement)) selected.set(selAt, replacement);
             else selected.remove(selAt);
         }
         if (selected.isEmpty()) menu.reset();
-        ArrayList<Change> list = new ArrayList<>();
-        list.add(c);
-        push(null, null, list, null);
+        history.push(Collections.singletonList(c));
         invalidate();
         a.status();
         a.changed();

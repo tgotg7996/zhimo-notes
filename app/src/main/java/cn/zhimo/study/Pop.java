@@ -9,7 +9,6 @@ import android.view.*;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.*;
-import java.util.ArrayList;
 
 /** 画在本窗口里的弹层：圆角菜单和居中面板。点外面或按返回关闭。 */
 final class Pop extends FrameLayout {

@@ -2,7 +2,6 @@ package cn.zhimo.study;
 
 import android.graphics.Canvas;
 import android.graphics.Paint;
-import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import java.util.ArrayList;
@@ -109,7 +108,6 @@ class Maps {
     private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG | Paint.LINEAR_TEXT_FLAG);
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint line = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Path path = new Path();
     private final RectF rect = new RectF();
     private final Typeface normal = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL);
     private final Typeface bold = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD);

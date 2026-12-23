@@ -4,8 +4,6 @@ import android.content.Context;
 import android.system.Os;
 import android.system.OsConstants;
 import org.json.JSONArray;
-import org.json.JSONObject;
-import org.json.JSONTokener;
 import java.io.*;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
