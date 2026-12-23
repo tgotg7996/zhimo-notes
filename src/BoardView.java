@@ -61,6 +61,9 @@ class BoardView extends View {
     private Bitmap cache;
     private Canvas cacheCanvas;
     private float cacheX, cacheY, cacheScale;
+    private final Wet wet = new Wet();
+    private final RectF inked = new RectF();
+    private float liveX, liveY, liveScale;
     private long renderMs,lastRender;
     private final Paint preview = new Paint(Paint.ANTI_ALIAS_FLAG);
     private float[] simplified = new float[256];
@@ -423,6 +426,9 @@ class BoardView extends View {
 
     @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
         cache = null;
+        wet.dropLive();
+        wet.dropDone();
+        ink.endLive();
         if (w <= 0 || h <= 0) return;
         cache = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
         cacheCanvas = new Canvas(cache);
@@ -468,6 +474,7 @@ class BoardView extends View {
             else item(cacheCanvas,q);
         }
         cacheCanvas.restore();
+        wet.dropDone();
         cacheX = doc.cx;
         cacheY = doc.cy;
         cacheScale = s;
@@ -591,7 +598,7 @@ class BoardView extends View {
     /** 文件界面用的封面：当前画面居中裁成 4:3，缩到 640 宽。 */
     Bitmap cover() {
         if (doc == null || cache == null || doc.zoom <= 0 || busy()) return null;
-        if (dirty || cacheX != doc.cx || cacheY != doc.cy || cacheScale != scale()) render();
+        if (dirty || cacheX != doc.cx || cacheY != doc.cy || cacheScale != scale() || !wet.settled()) render();
         int w = cache.getWidth(), h = cache.getHeight();
         int cw = Math.max(4, Math.min(w, h * 4 / 3)), ch = Math.max(3, cw * 3 / 4);
         Bitmap piece = Bitmap.createBitmap(cache, (w - cw) / 2, Math.max(0, (h - ch) / 2), cw, Math.min(h, ch));
@@ -600,6 +607,28 @@ class BoardView extends View {
             piece = Bitmap.createScaledBitmap(piece, piece.getWidth() / 2, piece.getHeight() / 2, true);
         Bitmap out = Bitmap.createScaledBitmap(piece, 640, 480, true);
         return out == cache ? cache.copy(Bitmap.Config.ARGB_8888, false) : out;
+    }
+
+    /** 世界坐标范围 -> 屏幕像素范围，四周多留 2 像素给抗锯齿。 */
+    private RectF onScreen(RectF r) {
+        float s = scale(), x = getWidth() / 2f - doc.cx * s, y = getHeight() / 2f - doc.cy * s;
+        r.set(r.left * s + x - 2, r.top * s + y - 2, r.right * s + x + 2, r.bottom * s + y + 2);
+        return r;
+    }
+
+    /** 正在写的这一笔：只重画这一帧变了的一小段。画法与落定后完全相同，抬笔时像素不变。 */
+    private void liveInk(boolean done) {
+        if (liveX != doc.cx || liveY != doc.cy || liveScale != scale()) {
+            wet.dropLive();
+            ink.endLive();
+            liveX = doc.cx;
+            liveY = doc.cy;
+            liveScale = scale();
+        }
+        if (ink.buildLive(nib, done, inked, (Wet.MARGIN + 4) / scale())) wet.paint(onScreen(inked), getWidth(), getHeight(), q -> {
+            camera(q);
+            ink.paintLive(q, nib, color, doc.zoom);
+        });
     }
 
     void imageReady() {dirty=true;postInvalidateOnAnimation();}
@@ -621,6 +650,9 @@ class BoardView extends View {
         c.translate(getWidth() / 2f * (1 - r) + (cacheX - doc.cx) * s, getHeight() / 2f * (1 - r) + (cacheY - doc.cy) * s);
         c.scale(r, r);
         c.drawBitmap(cache, 0, 0, null);
+        if (mode == DRAW) liveInk(false);
+        else wet.dropLive();
+        wet.draw(c);
         c.restore();
         c.save();
         camera(c);
@@ -628,7 +660,6 @@ class BoardView extends View {
             paint.setColor(0xffde8b21);paint.setStrokeWidth(1.5f*den/s);paint.setStyle(Paint.Style.STROKE);
             c.drawRoundRect(pinned.x-3,pinned.y-pinned.h/2-3,pinned.x+pinned.w+3,pinned.y+pinned.h/2+3,6,6,paint);
         }
-        if (mode == DRAW) ink.drawLive(c, nib, color, doc.zoom);
         if (!selected.isEmpty()) {
             selectionBox();
             c.save();
@@ -857,6 +888,7 @@ class BoardView extends View {
             strokeGap = lastTime == 0 ? Long.MAX_VALUE : Math.max(0, e.getEventTime() - lastTime);
             nib.begin(t, width, sensitivity, doc.zoom, den);
             ink.endLive();
+            wet.dropLive();
             requestUnbufferedDispatch(e);
             nib.add(worldX, worldY, byFinger ? .52f : e.getPressure(i), e.getEventTime());
         }
@@ -1042,7 +1074,8 @@ class BoardView extends View {
 
     private void addStroke(long time) {
         if (nib.count == 0) return;
-        nib.shape();
+        liveInk(true);
+        nib.shape(true);
         Item it = new Item();
         it.kind = nib.kind;
         it.color = color;
@@ -1055,7 +1088,7 @@ class BoardView extends View {
         if (owner != null) it.rebind(owner);
         lastTime = time;
         nib.clear();
-        append(it);
+        append(it, true);
     }
 
     private static boolean near(RectF p, RectF q, float x, float y) {
@@ -1115,18 +1148,18 @@ class BoardView extends View {
         return best;
     }
 
-    private void append(Item it) {
+    private void append(Item it) { append(it, false); }
+
+    /** live：就是刚写完、已经在湿墨层里的那一笔。其他内容走整屏重画。 */
+    private void append(Item it, boolean live) {
         Change c = new Change();
         c.add.add(it);
         c.addAt.add(doc.items.size());
         boolean valid = !dirty && cache != null && cacheX == doc.cx && cacheY == doc.cy && cacheScale == scale();
         apply(c, false);
         Slot s = slots.get(it);
-        if (valid && s != null) {
-            cacheCanvas.save();
-            camera(cacheCanvas);
-            item(cacheCanvas, s);
-            cacheCanvas.restore();
+        if (valid && s != null && live) {
+            wet.settle();
             dirty = false;
         }
         inkChanged(it.owner, it.kind < 3 ? PEN_SETTLE_MS : OP_SETTLE_MS);

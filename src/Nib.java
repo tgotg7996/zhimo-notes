@@ -4,8 +4,12 @@ import java.util.Arrays;
 
 /**
  * 笔尖模型：采样 -> 按真实时间滤波 -> 压感与速度合成 -> 起收笔造型。
- * raw 只追加、不回改（末点原地加重除外）；shape() 是 raw 的纯函数，
- * 实时绘制与抬笔入库调用的是同一个 shape()，因此抬笔不会变形。
+ * raw 只追加、不回改（末点原地加重除外）。
+ * 已经画到屏幕上的墨只增不缩，否则写字时笔迹会像果冻一样抖：
+ * 起笔只看“在起点停了多久”，与笔画将来多长无关；
+ * 书写途中（shape(false)）笔尖就是最后一个采样点，不预测；只有压力真的在掉、快要离纸时才开始收细；
+ * 每个点画出过的粗细记在 seen 里，之后只能更粗。抬笔（shape(true)）补上完整收锋，
+ * 只允许动最后一两帧（约 16ms）刚落下的墨，看不出变化。
  */
 final class Nib {
     /** 正文压感下限。低于它的数值只由收笔造型写入，表示笔尖收细；旧笔记不会出现。 */
@@ -20,9 +24,9 @@ final class Nib {
     int kind;
     float width, sensitivity;
 
-    private float zoom, den, smooth, speed, length;
-    private float[] force = new float[1024], pace = new float[1024];
-    private long[] when = new long[1024];
+    private float zoom, den, smooth, speed, length, soak;
+    private float[] force = new float[1024], pace = new float[1024], seen = new float[1024];
+    long[] when = new long[1024];
     private long start, last, moved;
 
     /** zoom：每世界单位多少 dp；den：每 dp 多少像素。 */
@@ -37,7 +41,7 @@ final class Nib {
 
     void clear() {
         count = size = 0;
-        length = speed = 0f;
+        length = speed = soak = 0f;
     }
 
     void add(float x, float y, float pressure, long time) {
@@ -51,6 +55,8 @@ final class Nib {
         float dt = Math.max(1f, Math.min(40f, time - last));
         smooth += (p - smooth) * ease(dt, p > smooth ? RISE_MS : FALL_MS);
         last = Math.max(last, time);
+        // 起点停留时间：离开起点一个笔宽后不再增加，因此只会让起笔变饱满，不会反悔
+        if (length < width) soak = last - start;
         int s = count * 3 - 3;
         float dx = x - raw[s], dy = y - raw[s + 1], step = (float) Math.hypot(dx, dy), dp = step * zoom;
         if (dp * den < STEP_PX) {
@@ -89,6 +95,7 @@ final class Nib {
         if (count == force.length) {
             force = Arrays.copyOf(force, count * 2);
             pace = Arrays.copyOf(pace, count * 2);
+            seen = Arrays.copyOf(seen, count * 2);
             when = Arrays.copyOf(when, count * 2);
             raw = Arrays.copyOf(raw, count * 6);
         }
@@ -97,32 +104,45 @@ final class Nib {
         raw[count * 3 + 2] = p;
         force[count] = hard;
         pace[count] = speed;
+        seen[count] = 0f;
         when[count++] = time;
     }
 
-    /** 生成 pts。每帧可重复调用。 */
-    void shape() {
+    /** 生成 pts，可重复调用。done：已抬笔，补上收锋和点的最小墨量；书写途中每帧传 false。 */
+    void shape(boolean done) {
         size = count;
         if (pts.length < count * 3 + 3) pts = new float[raw.length + 3];
         System.arraycopy(raw, 0, pts, 0, count * 3);
         if (count == 0 || kind > 1 || sensitivity <= 0f) return;
-        dot();
         entry();
-        exit();
+        dot(done);
+        exit(done);
+        for (int i = 0; i < count; i++) {
+            float hold = done ? seen[i] * ramp(8f, 24f, last - when[i]) : seen[i];
+            if (pts[i * 3 + 2] < hold) pts[i * 3 + 2] = hold;
+            if (!done) seen[i] = pts[i * 3 + 2];
+        }
     }
 
-    /** 点：停留 15~50ms 后逐步补足最小墨量，句号和点画不会细得看不见；一旦拉长立即撤销。 */
-    private void dot() {
-        float k = 1f - ramp(.8f * width, 1.6f * width, length);
-        float floor = .30f * k * Math.max(0f, Math.min(1f, (last - start - 15) / 35f));
-        if (floor > FLOOR) for (int i = 0; i < count; i++) pts[i * 3 + 2] = Math.max(pts[i * 3 + 2], floor);
-    }
-
-    /** 起笔：一个笔宽内由细到足，短笔画不处理。 */
-    private void entry() {
-        float strength = ramp(1.5f * width, 3.5f * width, length);
-        if (strength <= 0f) return;
+    /** 点：停留后逐步补足最小墨量，句号和点画不会细得看不见。书写途中等得更久，确认是点才洇开。 */
+    private void dot(boolean done) {
+        float k = done ? 1f - ramp(.8f * width, 1.6f * width, length) : 1f;
+        float live = .30f * ramp(40f, 90f, soak), floor = Math.max(live, done ? .30f * k * Math.max(0f, Math.min(1f, (soak - 15f) / 35f)) : 0f);
+        if (floor <= FLOOR) return;
         float d = 0f;
+        for (int i = 0; i < count; i++) {
+            int s = i * 3;
+            if (i > 0) d += Math.hypot(pts[s] - pts[s - 3], pts[s + 1] - pts[s - 2]);
+            // 拉长成笔画后，洇开的墨只留在起点一个笔宽之内
+            float near = 1f - ramp(.3f * width, width, d);
+            pts[s + 2] = Math.max(pts[s + 2], Math.max(floor * k * (done ? 1f : 0f), live * near));
+        }
+    }
+
+    /** 起笔：一个笔宽内由细到足。落笔即走的尖，停过再走的饱满。 */
+    private void entry() {
+        float strength = 1f - ramp(25f, 70f, soak), d = 0f;
+        if (strength <= 0f) return;
         for (int i = 0; i < count; i++) {
             int s = i * 3;
             if (i > 0) d += Math.hypot(pts[s] - pts[s - 3], pts[s + 1] - pts[s - 2]);
@@ -133,20 +153,22 @@ final class Nib {
     }
 
     /** 收笔：力度取决于离纸速度与压力回落。慢速顿笔不出锋，快速撇、捺、钩、挑收成尖。 */
-    private void exit() {
+    private void exit(boolean done) {
         if (count < 2) return;
         int e = count - 1;
         float v = pace[e], peak = force[e];
         for (int i = e - 1; i >= 0 && when[e] - when[i] <= 80; i--) peak = Math.max(peak, force[i]);
-        float drop = ramp(.15f, .6f, 1f - force[e] / Math.max(.02f, peak));
+        float fall = 1f - force[e] / Math.max(.02f, peak), drop = ramp(.15f, .6f, fall);
         // 4mm 小字的行笔约 0.15~0.35 dp/ms，撇捺离纸约 0.45~0.8 dp/ms（1 dp/ms ≈ 160 mm/s）
         float strength = ramp(.12f, .42f, v) * (.2f + .8f * Math.max(drop, ramp(.6f, 1.2f, v)))
                 * ramp(width, 2.5f * width, length);
+        // 还没抬笔：速度快不算数，压力掉到四成以下才像是要离纸；连笔时的轻提不会误判
+        if (!done) strength *= ramp(.35f, .8f, fall);
         if (strength < .02f) return;
         float reach = Math.min(.45f * length, Math.max(1.5f * width, Math.min(5f * width, v * 12f / zoom)));
 
         // 惯性收锋：沿末段方向最多再走 0.8 个笔宽，方向取自约一个笔宽的弦，单点抖动带不偏
-        float ext = Math.min(v * 3f / zoom, .8f * width) * ramp(.2f, .8f, strength);
+        float ext = !done ? 0f : Math.min(v * 3f / zoom, .8f * width) * ramp(.2f, .8f, strength);
         if (ext > .05f * width) {
             int s = e * 3, b = s;
             double chord = 0;

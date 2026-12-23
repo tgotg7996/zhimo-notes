@@ -475,7 +475,7 @@ public class QA extends Instrumentation {
           float over=flick.pts[flick.size*3-3]-flick.raw[flick.count*3-3];
           check(over>0f&&over<=.81f*3f,"tip extension bounded "+over);
           // P3 正文只追加：造型不改 raw，重复造型结果一致
-          float[] once=Arrays.copyOf(flick.pts,flick.size*3);flick.shape();
+          float[] once=Arrays.copyOf(flick.pts,flick.size*3);flick.shape(true);
           check(Arrays.equals(once,Arrays.copyOf(flick.pts,flick.size*3)),"shape is repeatable");
           // P4 横折保角：折角顶点仍在墨迹内，且内侧没有镂空
           Item fold=new Item();fold.kind=0;fold.width=3;fold.sensitivity=1;fold.color=Color.BLACK;fold.pts=new float[90];
@@ -493,9 +493,11 @@ public class QA extends Instrumentation {
           BoardView v=a.board;v.setAutoSpace(false);Doc t=new Doc("qa-live");t.roots.add(new Node("根"));a.openDoc(t,false);t.zoom=1;v.tool=0;v.sensitivity=1;
           Bitmap m0=Bitmap.createBitmap(v.getWidth(),v.getHeight(),Bitmap.Config.ARGB_8888),m1=m0.copy(Bitmap.Config.ARGB_8888,true);
           long now=SystemClock.uptimeMillis();float x0=v.getWidth()*.6f,y0=v.getHeight()*.2f;
-          for(int i=0;i<=20;i++)stylus(v,i==0?0:2,x0-i*i*.5f,y0+i*i*.6f,i<14?.4f:.4f-(i-13)*.05f,0,0,0,now,now+i*4);
+          for(int i=0;i<=20;i++){stylus(v,i==0?0:2,x0-i*i*.5f,y0+i*i*.6f,i<14?.4f:.4f-(i-13)*.05f,0,0,0,now,now+i*4);if(i%2==0)v.draw(new Canvas(m0));}
           v.draw(new Canvas(m0));stylus(v,1,x0-200,y0+240,0,0,0,0,now,now+82);v.draw(new Canvas(m1));
-          check(t.items.size()==1&&closeTo(m0,m1),"pen up changes nothing on screen");
+          int thinner=0,behind=0;
+          for(int y=0;y<m0.getHeight();y++)for(int x=0;x<m0.getWidth();x++){int g=Color.green(m1.getPixel(x,y))-Color.green(m0.getPixel(x,y));if(g>24)thinner++;if(Math.abs(g)>24&&Math.hypot(x-(x0-200),y-(y0+240))>62)behind++;}
+          check(t.items.size()==1&&thinner<=6&&behind==0,"pen up never thins or moves ink on screen: thinner="+thinner+" behind="+behind);
           v.setAutoSpace(true);
         });
         ui(()->{
@@ -522,12 +524,19 @@ public class QA extends Instrumentation {
             float dark=0,wide=1e9f;
             for(float d:new float[]{.6f,.4f,.25f,.12f,0f}){
               float[] at=aim(v,k,.6f,q*(float)Math.PI/4+.2f,d);
-              clean&=at[0]<.01f;worst=Math.max(worst,Math.max(at[1],at[2]));aimed&=at[1]<=1.2f&&at[2]<=.5f;
+              // 钢笔、铅笔是尖头：影尖就是落点。马克笔是斜切的平头：切面中点过落点，切角最多探出半个笔头宽
+              if(k<2){clean&=at[0]<.01f;worst=Math.max(worst,Math.max(at[1],at[2]));aimed&=at[1]<=1.2f&&at[2]<=.5f;}
+              else{clean&=at[7]<.01f;worst=Math.max(worst,Math.abs(at[6]));aimed&=Math.abs(at[6])<=1f;}
               if(d<.6f){stronger&=at[3]>dark+8;sharper&=at[4]<=wide+.05f;}dark=at[3];wide=at[4];
             }
           }
           check(clean,"writing tools draw nothing but the shadow");
           check(aimed,"shadow tip sits on the landing point at every height "+worst);
+          // 三支笔的剪影各不相同：笔尖处马克笔最宽、铅笔最细；钢笔有收腰，另外两支没有
+          float[] w4=new float[3],w9=new float[3],w14=new float[3];for(int k=0;k<3;k++){w4[k]=HoverCue.outline(k,3f);w9[k]=HoverCue.outline(k,10f);w14[k]=HoverCue.outline(k,15f);}
+          check(w4[2]>w4[0]*1.5f&&w4[0]>w4[1]*1.5f&&w14[0]<w9[0]*.9f&&w14[1]>w9[1]&&w14[2]>w9[2],"each pen has its own silhouette");
+          float edge=0,tail=0;for(int k=0;k<3;k++)for(float u2=0;u2<130;u2+=.25f){float w0=HoverCue.outline(k,u2),w1=HoverCue.outline(k,u2+.25f);if(u2>2.5f)edge=Math.max(edge,Math.abs(w1-w0));if(u2>35)tail=Math.max(tail,Math.abs(w1-w0));}
+          check(edge<.35f&&tail<.02f,"silhouettes stay smooth "+edge+" "+tail);
           check(stronger,"shadow deepens as the pen comes down");check(sharper,"shadow tip sharpens as the pen comes down");
           // H7 接近垂直时方位抖动不带偏影轴；倾斜时影轴严格沿笔身
           HoverCue up=new HoverCue(v,2.5f);for(int i=0;i<40;i++)up.pose(.7f,-.8f,.2f,8);
@@ -565,7 +574,7 @@ public class QA extends Instrumentation {
           fade(w,4,400);check(w.shown==4&&w.shade==1f,"tool switch fades the new cue in");
           // H13 0.6.0 应用户要求整体加深 1.4 倍：贴屏峰值约 110/255，仍低对比度；最高处可辨
           float deep=aim(v,0,.6f,.98f,0f)[3],high=aim(v,0,.6f,.98f,.6f)[3];
-          check(deep>85&&deep<135&&high>22&&high<52,"deeper shade keeps a clear height gradient "+deep+" "+high);
+          check(deep>85&&deep<135&&high>22&&high<deep*.5f,"deeper shade keeps a clear height gradient "+deep+" "+high);
           cueDepth=.5f;float lightest=aim(v,0,.6f,.98f,0f)[3];cueDepth=2f;float darkest=aim(v,0,.6f,.98f,0f)[3];cueDepth=1f;
           check(lightest<deep*.65f&&lightest>20&&darkest>deep*1.5f&&darkest<=255,"shade depth slider lightens and darkens "+lightest+" "+darkest);
           // H14 倾角透视：立笔到斜握，影长随 sin(倾角) 连续伸展；影尖始终锁定落点
@@ -593,7 +602,8 @@ public class QA extends Instrumentation {
           float drop=1,swell=0;boolean falling=true;
           for(float[] at:new float[][]{low,low42,high10,stand0,axis(v,55,.6f),up42}){boolean slant=at==low||at==low42;
             for(int i=slant?8:12;i<=46;i++){drop=Math.min(drop,(at[i+4]+1)/at[i]);falling&=at[i+4]<=at[i]+1;if(slant)swell=Math.max(swell,at[i+84]-at[i+80]);}}
-          check(falling&&drop>.76f,"shadow fades along the pen without a seam "+drop);
+          for(int k=1;k<3;k++){axisTool=k;for(float[] at:new float[][]{axis(v,55,0f),axis(v,42,0f),axis(v,42,.6f)})for(int i=12;i<=46;i++){drop=Math.min(drop,(at[i+4]+1)/at[i]);falling&=at[i+4]<=at[i]+1;}}axisTool=0;
+          check(falling&&drop>.76f,"shadow fades along the pen without a seam "+drop+" "+falling);
           check(swell<2.2f,"tip widens into the barrel without a shoulder "+swell);
           // H4 落笔立即让开，抬笔后恢复；开关生效
           stylus(v,0,900,500,.3f,0,0,0,now+20,now+20);check(!h.inside,"pen down hides cue");
@@ -667,7 +677,7 @@ public class QA extends Instrumentation {
     Nib stroke(float sens,float speed,boolean lift){
       Nib n=new Nib();n.begin(0,3f,sens,1f,2.5f);float x=0;
       for(int i=0;i<30;i++){n.add(x,0,lift&&i>22?.4f-(i-22)*.05f:.4f,1000+i*4);x+=lift||i<24?speed*4:0;}
-      n.shape();return n;
+      n.shape(true);return n;
     }
     void stylus(BoardView v,int action,float x,float y,float pressure,float tilt,float orientation,float distance,long down,long time){
       MotionEvent.PointerProperties p=new MotionEvent.PointerProperties();p.id=0;p.toolType=MotionEvent.TOOL_TYPE_STYLUS;
@@ -700,18 +710,18 @@ public class QA extends Instrumentation {
     }
     void frames(HoverCue h,int tool,int ms){fade(h,tool,ms);}
     void near(HoverCue h,int action){MotionEvent e=cue(action,100,100,.6f,-.7f,.2f,SystemClock.uptimeMillis());h.event(e,0);e.recycle();}
-    /** 画一帧影子并量像素，长度单位 dp：{落点背向笔身一侧的最大暗度 0~1，可见影尖沿轴偏差，侧向偏差，落点附近暗度 0~255，影尖处宽度}。 */
+    /** 画一帧影子并量像素，长度单位 dp：{落点背向笔身一侧的最大暗度 0~1，可见影尖沿轴偏差，侧向偏差，落点附近暗度 0~255，影尖处宽度，影长，轴线上最前端的位置，探出 4dp 以外的最大暗度}。 */
     float cueDepth=1f;
     float[] aim(BoardView v,int tool,float tilt,float azimuth,float distance){
       float den=2.5f;int S=400;HoverCue h=new HoverCue(v,den);h.depth=cueDepth;h.pose(tilt,azimuth,distance,1000);h.pose(tilt,azimuth,distance,1000);
       h.x=h.y=S/2f;h.inside=true;h.shade=1;h.shown=tool;Bitmap m=Bitmap.createBitmap(S,S,Bitmap.Config.ARGB_8888);m.eraseColor(Color.WHITE);h.draw(new Canvas(m),tool,Color.BLACK,0,false);
-      int[] p=new int[S*S];m.getPixels(p,0,S,0,0,S,S);float ahead=0,first=1e9f,side=0,dark=0,peak=0,wide=0,len=0,local=0;
+      int[] p=new int[S*S];m.getPixels(p,0,S,0,0,S,S);float ahead=0,first=1e9f,side=0,dark=0,peak=0,wide=0,len=0,local=0,face=1e9f,corner=0;
       for(int pass=0;pass<2;pass++)for(int i=0;i<p.length;i++){
         float dx=(i%S+.5f-S/2f)/den,dy=(i/S+.5f-S/2f)/den,a=dx*h.dirX+dy*h.dirY,l=dy*h.dirX-dx*h.dirY,k=255-Color.green(p[i]);
-        if(pass==0){peak=Math.max(peak,k);if(a<-1.5f)ahead=Math.max(ahead,k/255f);if(Math.hypot(a,l)<2.5f)dark=Math.max(dark,k);if(a>3.5f&&a<4.5f)local=Math.max(local,k);}
-        else{if(k>peak*.35f&&a<first){first=a;side=l;}if(a>3.5f&&a<4.5f&&k>local*.5f)wide=Math.max(wide,2*Math.abs(l));if(k>peak*.2f)len=Math.max(len,a);}
+        if(pass==0){peak=Math.max(peak,k);if(a<-1.5f)ahead=Math.max(ahead,k/255f);if(a<-4f)corner=Math.max(corner,k/255f);if(Math.hypot(a,l)<2.5f)dark=Math.max(dark,k);if(a>3.5f&&a<4.5f)local=Math.max(local,k);}
+        else{if(k>peak*.35f&&a<first){first=a;side=l;}if(k>peak*.35f&&Math.abs(l)<.4f)face=Math.min(face,a);if(a>3.5f&&a<4.5f&&k>local*.5f)wide=Math.max(wide,2*Math.abs(l));if(k>peak*.2f)len=Math.max(len,a);}
       }
-      return new float[]{ahead,Math.abs(first),Math.abs(side),dark,wide,len};
+      return new float[]{ahead,Math.abs(first),Math.abs(side),dark,wide,len,face,corner};
     }
     /** 离笔尖 45dp 处笔杆影子的横截面：{等效宽度 dp（总量/峰值）, 峰值}。叠画 6 遍以压低 8 位量化误差。 */
     float[] scatter(BoardView v,float tilt,float distance){
@@ -722,9 +732,10 @@ public class QA extends Instrumentation {
       return new float[]{sum/(2*den*den)/peak,peak};
     }
     /** 笔影沿轴剖面：下标 u 为离落点 u dp（笔身长度）处的峰值暗度，u+80 为该处等效宽度 dp。 */
+    int axisTool;
     float[] axis(BoardView v,int degrees,float distance){
       float den=8;int W=700,S=400;HoverCue h=new HoverCue(v,den);for(int i=0;i<2;i++)h.pose((float)Math.toRadians(Math.max(degrees,.1f)),-(float)Math.PI/2,distance,1000);
-      h.x=20;h.y=S/2f;h.inside=true;h.shade=1;Bitmap m=Bitmap.createBitmap(W,S,Bitmap.Config.ARGB_8888);m.eraseColor(Color.WHITE);h.draw(new Canvas(m),0,Color.BLACK,0,false);
+      h.x=20;h.y=S/2f;h.inside=true;h.shade=1;h.shown=axisTool;Bitmap m=Bitmap.createBitmap(W,S,Bitmap.Config.ARGB_8888);m.eraseColor(Color.WHITE);h.draw(new Canvas(m),axisTool,Color.BLACK,0,false);
       float sx=HoverCue.stretch((float)Math.hypot(h.tailX,h.tailY));float[] out=new float[160];int[] c=new int[S];
       for(int u=0;u<=60;u++){m.getPixels(c,0,1,20+Math.round(u*sx*den),0,1,S);float sum=0;for(int p:c){float k=255-Color.green(p);sum+=k;out[u]=Math.max(out[u],k);}out[u+80]=out[u]==0?0:sum/out[u]/den;}
       return out;

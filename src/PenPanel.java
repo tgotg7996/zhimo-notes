@@ -175,7 +175,10 @@ class PenPanel extends Dialog {
                 sample.x = activity.dp(14);
                 sample.y = activity.dp(14);
                 sample.depth = activity.board.hover.depth;
-                sample.draw(c, HoverCue.PEN, activity.board.color, 0, false);
+                // 跟随当前的笔；正在用橡皮等工具时显示最近用过的笔
+                int pen = activity.board.tool <= HoverCue.MARKER ? activity.board.tool : activity.lastPen;
+                sample.shown = pen;
+                sample.draw(c, pen, activity.board.color, 0, false);
             }
         };
         LinearLayout row = new LinearLayout(activity);

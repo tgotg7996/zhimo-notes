@@ -12,6 +12,7 @@ import android.view.View;
 
 /**
  * 悬空笔影。只负责画，不读写文档、不触发布局。
+ * 钢笔、铅笔、马克笔各有自己的剪影、浓淡和颜色（见 outline / ink / tone）。
  * 书写工具没有任何圆点或光环：影尖本身就是落点，始终锁定在 (x, y)，任何高度都不偏移。
  * 从落点到笔尾是一整条连续的影子，没有单独的笔尖图层：最前端清晰，往后随离纸高度一路散开。
  * 光来自一整片面光源：笔杆上某点离纸越高，它的影子散得越宽、越淡（见 blur()）。
@@ -232,16 +233,29 @@ final class HoverCue {
                 Math.round(Color.blue(a) + (Color.blue(b) - Color.blue(a)) * t));
     }
 
-    /** 各笔型在离笔尖 u（dp）处的半宽。书写笔型从尖端平滑过渡到笔杆，没有折角。 */
+    /**
+     * 各笔型在离笔尖 u（dp）处的半宽，三支笔的剪影各有特征：
+     * 钢笔：叶形笔尖，根部收腰，再接上饱满的笔杆；铅笔：细笔芯、直削的长锥、细直笔杆；
+     * 马克笔：宽而平的笔头，一级台阶后是最粗的笔杆。
+     */
     static float outline(int kind, float u) {
+        if (u <= 0f) return 0f;
         if (kind == ERASER) return u < 6f ? 6.4f * (float) Math.sqrt(1f - (1f - u / 6f) * (1f - u / 6f)) : 6.4f;
-        float full = kind == PENCIL ? 4.6f : kind == MARKER ? 6.6f : 5.4f;
-        return full * (float) Math.tanh(u * (kind == PENCIL ? .21f : kind == MARKER ? .32f : .25f) / full);
+        if (kind == PENCIL) return .6f * (float) Math.tanh(u / .9f) + 3.2f * soft((u - 3.4f) / 14f);
+        if (kind == MARKER) return 3.4f * (float) Math.pow(1f - Math.pow(1f - Math.min(1f, u / 1.6f), 4), .25)
+                + 1.3f * Nib.ramp(5f, 8f, u) + 3.7f * Nib.ramp(9f, 22f, u);
+        return 3.7f * (float) Math.sin(Math.min(1f, u / 10.5f) * 1.5708f) - .75f * Nib.ramp(9.5f, 14f, u) + 2.75f * Nib.ramp(11.5f, 29f, u);
     }
 
-    /** 投影后的半宽：立笔时笔身叠在落点上方，靠近落点处收窄，保证影尖仍是一个尖点而不是方角。 */
+    /** 0~1 之间是直线，只在两端略微圆滑：铅笔削出来的锥面是直的。 */
+    private static float soft(float t) {
+        float k = .06f, low = .5f * (t + (float) Math.sqrt(t * t + k * k)), over = low - 1f;
+        return low - .5f * (over + (float) Math.sqrt(over * over + k * k));
+    }
+
+    /** 投影后的半宽：立笔时笔身叠在落点上方，靠近落点处收窄，保证影尖仍是一个尖点而不是方角。马克笔本来就是平头。 */
     private static float span(int kind, float u, float sx) {
-        float wide = outline(kind, u), room = .85f * u * sx;
+        float wide = outline(kind, u), room = .85f * (kind == MARKER ? u + 5f : u) * sx;
         return kind == ERASER || u <= 0f ? wide : wide * room / (float) Math.hypot(wide, room);
     }
 
@@ -260,13 +274,23 @@ final class HoverCue {
         // 1.5 次方起步：最前端约 1dp 几乎不散，之后迅速追上
         float q = u * stretch(lean) / (.4f + FOCUS * stretch(lean));
         float grow = 1f - (float) Math.exp(-q * (float) Math.sqrt(q));
-        return kind == ERASER ? SHARP + more * grow : .02f + (SHARP + more) * grow;
+        if (kind == ERASER) return SHARP + more * grow;
+        // 马克笔是平头，没有可对焦的尖点：抬高时笔头整体变虚，贴纸时才清楚
+        float base = kind == MARKER ? .22f + 1.5f * height : .02f;
+        return base + (SHARP + more) * grow;
     }
 
-    /** 离笔尖 u（dp）处的不透明度（未计散射）：落点最深，向后单调平滑地降到笔杆，再淡出到笔尾。 */
+    /** 离笔尖 u（dp）处的不透明度（未计散射）：落点最深，向后单调平滑地降到笔杆，再淡出到笔尾。马克笔粗而短；铅笔细，散开后会显淡，略微补深。 */
     static float ink(int kind, float u, float height, float lean) {
         float sx = stretch(lean), up = height * (float) Math.sqrt(height), tip = kind == ERASER ? 0f : TIP * (1f - .45f * up) * (float) Math.exp(-u * sx / (1.2f + 7f * sx));
-        return (BODY + tip) * (1f - .30f * up) * (float) Math.pow(1f - u / REACH, 1.4f);
+        float body = kind == PENCIL ? 1.08f * BODY : BODY, reach = kind == MARKER ? .80f * REACH : REACH;
+        return (body + tip) * (1f - .30f * up) * (float) Math.pow(Math.max(0f, 1f - u / reach), 1.4f);
+    }
+
+    /** 影子的颜色。near：1 在落点，0 在笔尾。铅笔是石墨灰；钢笔在尖端透一点墨色；马克笔的墨半透明，整个笔头都映出颜色。 */
+    private static int tone(int kind, int color, float near) {
+        if (kind == PENCIL) return blend(0xff2A2F38, color, .18f * near);
+        return blend(0xff141D30, color, kind == ERASER ? 0f : kind == MARKER ? .10f + .66f * near * near : .40f * near);
     }
 
     /**
@@ -283,12 +307,12 @@ final class HoverCue {
         softTop = ink(kind, 0f, height, lean);
         float sx = stretch(lean);
         // 橡皮是圆头：斜握时不收成尖角，立起时才从落点张开
-        float blunt = kind == ERASER ? 1f + 12f * lean : .5f;
+        float blunt = kind == ERASER ? 1f + 12f * lean : kind == MARKER ? 5f : .5f;
         for (int i = 0; i < COLS; i++) {
             float t = (i + .5f) / COLS, u = REACH * t * t, s = 1.702f / blur(kind, u, height, lean), wide = span(kind, u, sx);
             float half = half(kind, u, height, lean), dark = ink(kind, u, height, lean), fade = 255f * dark / softTop;
             // 墨色只在落点附近微微透出，和浓淡一起渐变
-            int rgb = blend(0xff141D30, color, kind == ERASER ? 0f : .35f * Math.min(1f, dark / softTop)) & 0xffffff;
+            int rgb = tone(kind, color, Math.min(1f, dark / softTop)) & 0xffffff;
             for (int j = 0; j < ROWS / 2; j++) {
                 float v = (j + .5f) * half * 2f / ROWS;
                 float d = Math.max(0f, sigmoid((wide + v) * s) + sigmoid((wide - v) * s) - 1f);
@@ -302,8 +326,10 @@ final class HoverCue {
         soft[softAt].setPixels(pixels, 0, COLS, 0, 0, COLS, ROWS);
         for (int j = 0, n = 0; j <= MESH_Y; j++) for (int i = 0; i <= MESH_X; i++) {
             float t = (float) i / MESH_X, u = REACH * t * t;
-            mesh[n++] = u * sx;
-            mesh[n++] = half(kind, u, height, lean) * (2f * j / MESH_Y - 1f);
+            float y = half(kind, u, height, lean) * (2f * j / MESH_Y - 1f);
+            // 马克笔的笔头是斜切的，切面过落点
+            mesh[n++] = u * sx + (kind == MARKER ? .42f * y * Math.max(0f, 1f - u / 9f) : 0f);
+            mesh[n++] = y;
         }
     }
 

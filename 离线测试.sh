@@ -3,7 +3,7 @@
 # 用法：./离线测试.sh                    并行跑 tests/offline 里的全部测试类
 #       ./离线测试.sh LabQA LabShelf     只跑指定的类
 # 只编译一次，各类在独立进程里并行（JOBS 控制同时几个，默认 4；最慢的 LabQA 排第一个）。
-# 环境变量 OUT 指定图片输出目录（测试里用 System.getProperty("out") 取得）。
+# 环境变量 SRC 可换成另一份源码（新旧对比用，目录名须为 src）；OUT 指定图片输出目录（测试里用 System.getProperty("out") 取得）。
 set -euo pipefail
 P="$(cd "$(dirname "$0")" && pwd)"
 T="${ZHIMO_TOOLS:-$HOME/.zhimo-build}"
@@ -13,7 +13,7 @@ W="$(mktemp -d /tmp/zhimo-offline.XXXXXX)"
 trap 'rm -rf "$W"' EXIT
 export OUT="${OUT:-/tmp/zhimo-work/img}"; mkdir -p "$OUT"
 [ $# -gt 0 ] || set -- $(cd "$P/tests/offline/cn/zhimo/study" && ls Lab*.java | sed 's/\.java$//')
-cp -R "$P/src" "$P/res" "$P/assets" "$P/AndroidManifest.xml" "$W/"
+cp -R "${SRC:-$P/src}" "$P/res" "$P/assets" "$P/AndroidManifest.xml" "$W/"
 # 仅测试环境：Robolectric 的 ImageDecoder 不支持 File 源，改为内存源
 sed -i '' 's#ImageDecoder.createSource(file)#ImageDecoder.createSource(java.nio.ByteBuffer.wrap(java.nio.file.Files.readAllBytes(file.toPath())))#' "$W"/src/*.java
 mkdir -p "$W/cls" "$W/t/com/android/tools" "$W/log"

@@ -7,6 +7,7 @@ import android.graphics.Color;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.RectF;
 import android.graphics.Shader;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -54,31 +55,78 @@ class Ink {
 
     /** 实时笔迹：与落定共用造型、轮廓和画笔设置。长笔画的前段冻结，每帧只重建尾部。 */
     void drawLive(Canvas c, Nib nib, int color, float zoom) {
-        if (nib.count == 0) return;
-        nib.shape();
+        if (buildLive(nib, false, touched, 1e9f)) paintLive(c, nib, color, zoom);
+    }
+
+    /**
+     * 重建这一帧的轮廓。done：已抬笔，补上收锋。out 返回与上一帧相比可能变了的范围（世界坐标），范围之外的墨逐像素不变。
+     * 轮廓只包含 out 外扩 margin 以内的部分，写得再长每帧的工作量也不增加。
+     */
+    boolean buildLive(Nib nib, boolean done, RectF out, float margin) {
+        if (nib.count == 0) return false;
+        nib.shape(done);
         if (nib.count < liveCount || liveCount == 0) {
-            frozen.rewind();
-            frozenAt = 0;
+            chunks.clear();
+            frozenAt = steadyAt = 0;
+            tip.setEmpty();
         }
         liveCount = nib.count;
         trace(nib.pts, nib.size, nib.kind, nib.width, nib.sensitivity);
-        int k = frozenAt;
-        if (nib.kind != MARKER) {
-            // 收锋最长 5.8 个笔宽，再留出平滑与折角窗口；这之前的节点不会再变
-            int safe = nodes - 1;
-            float room = 0f;
-            while (safe > 0 && (room < 9f * nib.width + 4f || nodes - safe < 8)) {
-                room += len[safe - 1];
-                safe--;
-            }
-            safe -= safe % BLOCK;
-            if (safe > k) {
-                strips(frozen, k, safe, nib.width);
-                frozenAt = k = safe;
-            }
+        // 收锋最长 5.8 个笔宽，再留出平滑与折角窗口；这之前的节点不会再变。马克笔没有收锋
+        int safe = nodes - 1, k = frozenAt;
+        float room = 0f, need = (nib.kind == MARKER ? 1f : 9f) * nib.width + 4f;
+        while (safe > 0 && (room < need || nodes - safe < 8)) {
+            room += len[safe - 1];
+            safe--;
         }
-        live.set(frozen);
-        emit(live, k, nib.kind, nib.width);
+        out.set(tip);
+        float pad = nib.width * .8f + 1f;
+        for (int i = Math.min(steadyAt, nodes - 1); i < nodes; i++) grow(out, qx[i], qy[i], pad);
+        tip.set(qx[nodes - 1] - pad, qy[nodes - 1] - pad, qx[nodes - 1] + pad, qy[nodes - 1] + pad);
+        steadyAt = Math.max(0, safe - 2);
+        seen.set(out);
+        seen.inset(-margin, -margin);
+        live.rewind();
+        if (nib.kind == MARKER && nodes > 1) {
+            // 只连 seen 附近的线段；断口离得比笔宽还远，圆头露不进来
+            boolean pen = false;
+            for (int i = 0; i < nodes - 1; i++) {
+                float far = nib.width + len[i];
+                boolean near = Math.min(qx[i], qx[i + 1]) - far < seen.right && Math.max(qx[i], qx[i + 1]) + far > seen.left
+                        && Math.min(qy[i], qy[i + 1]) - far < seen.bottom && Math.max(qy[i], qy[i + 1]) + far > seen.top;
+                if (near) {
+                    if (!pen) live.moveTo(qx[i], qy[i]);
+                    segment(live, i);
+                }
+                pen = near;
+            }
+            return true;
+        }
+        safe -= safe % BLOCK;
+        if (nib.kind != MARKER) for (; k < safe; k += BLOCK) {
+            Chunk piece = new Chunk();
+            strips(piece.path, k, k + BLOCK, nib.width);
+            for (int i = k; i <= k + BLOCK; i++) grow(piece.r, qx[i], qy[i], pad + 1f);
+            chunks.add(piece);
+            frozenAt = k + BLOCK;
+        }
+        for (Chunk piece : chunks) if (RectF.intersects(piece.r, seen)) live.addPath(piece.path);
+        emit(live, frozenAt, nib.kind, nib.width);
+        return true;
+    }
+
+    /** 已冻结的一段轮廓，每 BLOCK 个节点一段。 */
+    private static final class Chunk {
+        final Path path = new Path();
+        final RectF r = new RectF();
+    }
+
+    private static void grow(RectF r, float x, float y, float pad) {
+        if (r.isEmpty()) r.set(x - pad, y - pad, x + pad, y + pad);
+        else r.union(x - pad, y - pad, x + pad, y + pad);
+    }
+
+    void paintLive(Canvas c, Nib nib, int color, float zoom) {
         fill(c, live, nib.kind, color, nib.width, zoom, nodes == 1);
     }
 
@@ -160,12 +208,14 @@ class Ink {
 
     // ---- 中心线：节点坐标、半径、折角标记、段长与转角余弦，数组按需增长并复用 ----
     private static final int BLOCK = 48;
-    private int nodes, liveCount, frozenAt;
+    private int nodes, liveCount, frozenAt, steadyAt;
+    private final RectF tip = new RectF(), touched = new RectF(), seen = new RectF();
+    private final ArrayList<Chunk> chunks = new ArrayList<>();
     private float[] qx = new float[256], qy = new float[256], qr = new float[256];
     private float[] ux = new float[256], uy = new float[256], ox = new float[256], oy = new float[256];
     private float[] len = new float[256], cos = new float[256];
     private boolean[] corner = new boolean[256];
-    private final Path live = new Path(), frozen = new Path();
+    private final Path live = new Path();
 
     /** 采样点 -> 节点。去掉过密的点，标出折角，折角之间做限幅平滑。原始点不修改。 */
     private void trace(float[] p, int count, int kind, float width, float sensitivity) {
@@ -278,17 +328,19 @@ class Ink {
         }
         if (kind == MARKER) {
             path.moveTo(qx[0], qy[0]);
-            for (int i = 0; i < nodes - 1; i++) {
-                float k = len[i] / 3f;
-                tangent(i, false);
-                float ax = qx[i] + gx * k, ay = qy[i] + gy * k;
-                tangent(i + 1, true);
-                path.cubicTo(ax, ay, qx[i + 1] - gx * k, qy[i + 1] - gy * k, qx[i + 1], qy[i + 1]);
-            }
+            for (int i = 0; i < nodes - 1; i++) segment(path, i);
             return;
         }
         strips(path, from, nodes - 1, width);
         cap(path, nodes - 1, width);
+    }
+
+    private void segment(Path path, int i) {
+        float k = len[i] / 3f;
+        tangent(i, false);
+        float ax = qx[i] + gx * k, ay = qy[i] + gy * k;
+        tangent(i + 1, true);
+        path.cubicTo(ax, ay, qx[i + 1] - gx * k, qy[i + 1] - gy * k, qx[i + 1], qy[i + 1]);
     }
 
     private float gx, gy;
