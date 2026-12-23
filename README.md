@@ -2,7 +2,7 @@
 
 在安卓平板上用手写笔往思维导图上做批注的离线笔记应用。纯 Java，没有第三方运行时依赖。
 
-![画布：节点导图和两排工具栏](docs/images/canvas.png)
+![画布：在节点导图上用钢笔、铅笔、马克笔批注](docs/images/canvas.png)
 
 ![文件界面：文件夹和笔记封面](docs/images/library.png)
 

@@ -35,6 +35,7 @@ JOBS=2 scripts/test.sh                 # 降低并行度（默认 6）
 | `LabShelf` | 文件夹索引：移动、防环、回收站、损坏回退、索引缺失 |
 | `LabLibFlow` | 文件界面的点击流程：新建、移动、删除、恢复、返回、合并挑选 |
 | `LabLibLookLand`、`LabLibLookPort`、`LabLibLookSplit` | 横屏、竖屏、分屏窄宽度的界面截图（共用 `LookScene`） |
+| `LabReadme` | 生成 README 的批注截图（`readme-批注.png`） |
 | `LabPenPanel` | 笔按键面板截图，笔影深浅滑条 |
 | `LabShade` | 三支笔在不同高度和倾角下的笔影效果图 |
 | `LabUpdate` | 更新投递的校验：不合格的包要清掉 |
