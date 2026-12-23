@@ -51,8 +51,10 @@ final class Tiles {
     private static final double AHEAD = .15;
     /** 停笔这么久才更新底图。 */
     private static final int UNDER_MS = 400;
+    /** 底图在屏幕四周各多铺几个屏幕。 */
+    private static final double UNDER_REACH = 1;
     /** 备用位图最多留几张；停手几秒后缩到 IDLE_POOL。 */
-    private static final int POOL = 48, IDLE_POOL = 8, IDLE_MS = 3000;
+    private static final int POOL = 24, IDLE_POOL = 4, IDLE_MS = 3000;
 
     private static final class Tile {
         final int x, y;
@@ -136,8 +138,8 @@ final class Tiles {
                 Canvas c = new Canvas(b);
                 scenes.get().paint(c, shot, tile.left(), tile.top(), SIDE, SIDE);
                 c.setBitmap(null);
-                // 提前传给显卡，免得几十块一起换上时挤在同一帧
-                if (!here) b.prepareToDraw();
+                // 提前传给显卡，免得几十块一起换上时挤在同一帧；底图多半用不上，不占显存
+                if (!here && rank < 2) b.prepareToDraw();
                 out = b;
                 painted.incrementAndGet();
             } catch (RuntimeException | OutOfMemoryError e) {
@@ -338,6 +340,7 @@ final class Tiles {
      */
     void frame(Canvas c, double ox, double oy, float s, int w, int h, int kind, boolean exact) {
         long now = SystemClock.uptimeMillis();
+        boolean stay = s == scale && Math.abs(ox - this.ox) < 1.5 && Math.abs(oy - this.oy) < 1.5;
         look(ox, oy, s, w, h, now);
         this.kind = kind;
         this.exact = exact;
@@ -346,8 +349,9 @@ final class Tiles {
         collect();
         mend();
         boolean right = shown != null && shown.epoch == epoch && shown.scale == s;
-        // 排布变了镜头往往也跟着变，旧画面配新镜头会跳一下，所以当场画完
-        if (inline || exact || shown == null || shown.epoch != epoch || !right && kind == STILL && !covered()) settle();
+        // 排布变了：镜头没动就先留着旧画面等新的，镜头也跳走了（定位到某一讲）旧画面对不上，当场画完
+        boolean jump = shown != null && shown.epoch != epoch && next == null && !stay;
+        if (inline || exact || shown == null || jump || !right && kind == STILL && !covered()) settle();
         else if (!right) chase(now);
         else {
             next = drop(next);
@@ -399,12 +403,12 @@ final class Tiles {
     private void chase(long now) {
         boolean pinch = kind == PINCH;
         // 手势结束后只要最终清晰度，途中那套不必再等
-        if (next != null && !pinch && next.scale != scale) next = drop(next);
+        if (next != null && (next.epoch != epoch || !pinch && next.scale != scale)) next = drop(next);
         if (next == null) {
             float ratio = scale / shown.scale;
             long rest = scaledAt + PAUSE_MS - now;
             boolean moving = pinch && rest > 0, out = moving && shrinking;
-            if (moving && ratio < STRETCH && shown.ready(out ? around(shown, AHEAD) : visible(shown), false)) {
+            if (moving && shown.epoch == epoch && ratio < STRETCH && shown.ready(out ? around(shown, AHEAD) : visible(shown), false)) {
                 handler.removeCallbacks(redraw);
                 handler.postDelayed(redraw, rest + 1);
                 return;
@@ -476,7 +480,8 @@ final class Tiles {
         if (inline || shown == null || next != null || shown.epoch != epoch || shown.scale != scale) return;
         Range v = visible(shown);
         if (!shown.ready(v, true)) return;
-        evict(shown, v.grow(2));
+        // 走远了才清，来回小幅挪动不反复重画
+        if (shown.tiles.size() > 2 * (v.r - v.l) * (v.b - v.t)) evict(shown, v.grow(1));
         request(shown, v.grow(1), 1);
         if (kind != STILL || exact) return;
         long rest = damagedAt + UNDER_MS - SystemClock.uptimeMillis();
@@ -492,7 +497,7 @@ final class Tiles {
                 drop(underNext);
                 underNext = new Level(want, scale / want, epoch);
             }
-            underNext.need = around(underNext, 1.5);
+            underNext.need = around(underNext, UNDER_REACH);
             request(underNext, underNext.need, 2);
             if (underNext.ready(underNext.need, true)) {
                 drop(under);
@@ -502,8 +507,8 @@ final class Tiles {
             return;
         }
         underNext = drop(underNext);
-        request(under, around(under, 1.5), 2);
-        evict(under, around(under, 2.5));
+        request(under, around(under, UNDER_REACH), 2);
+        evict(under, around(under, UNDER_REACH * 1.5));
     }
 
     private void wake() {
@@ -640,8 +645,11 @@ final class Tiles {
         crew.execute(new Work(3, orders++) { @Override public void run() { b.recycle(); } });
     }
 
-    /** 备用位图只留 n 张。 */
+    /** 换下来的全部释放，备用位图只留 n 张。 */
     private void shrink(int n) {
+        for (Bitmap b : retired) free(b);
+        retired.clear();
+        retiredAt.clear();
         synchronized (pool) { while (pool.size() > n) free(pool.pop()); }
     }
 
