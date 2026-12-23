@@ -193,8 +193,8 @@ final class Tiles {
     private double ox, oy;
     private float scale;
     private int width, height, kind;
-    /** exact 见 frame；shrinking：手势正在缩小。 */
-    private boolean exact, shrinking;
+    /** exact 见 frame；shrinking：手势正在缩小；urgent 见同名方法。 */
+    private boolean exact, shrinking, urgent;
     private long scaledAt, damagedAt, idleAt;
 
     Tiles(Source source) {
@@ -238,6 +238,9 @@ final class Tiles {
         }
         damage.add(q);
     }
+
+    /** 下一帧必须精确。放下拖着的对象时用：它不再单独画，缓存里又还没有，后台补画的两三帧里会闪没。 */
+    void urgent() { urgent = true; }
 
     /** 当前画面精确、完整、与屏幕一一对应：湿墨可以直接并进来。 */
     boolean steady(float s) {
@@ -343,6 +346,8 @@ final class Tiles {
         boolean stay = s == scale && Math.abs(ox - this.ox) < 1.5 && Math.abs(oy - this.oy) < 1.5;
         look(ox, oy, s, w, h, now);
         this.kind = kind;
+        exact |= urgent;
+        urgent = false;
         this.exact = exact;
         frames++;
         reuse();

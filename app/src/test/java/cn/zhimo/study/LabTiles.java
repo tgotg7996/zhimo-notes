@@ -149,4 +149,26 @@ public class LabTiles {
             same(log.toString());
         }
     }
+
+    /** 拖一张占半个屏幕的图，松手后的第一帧它就得在新位置，不能闪没。 */
+    @Test public void dropDoesNotBlink() throws Exception {
+        scene(1.7f);
+        Item pic = null;
+        for (Item it : d.items) if (it.kind == 3) pic = it;
+        b.tool = 4;
+        b.selectOne(pic);
+        for (int i = 0; i < 4; i++) frame();
+        float x = 1500, y = 900;
+        long t = kit.clock += 1000;
+        kit.ev(MotionEvent.ACTION_DOWN, x, y, t, t);
+        for (int i = 1; i <= 12; i++) {
+            kit.ev(MotionEvent.ACTION_MOVE, x - i * 14, y + i * 9, t, t + i * 8);
+            frame();
+        }
+        kit.ev(MotionEvent.ACTION_UP, x - 168, y + 108, t, t + 104);
+        int[] first = kit.shot();
+        Assert.assertNotSame("图确实被挪动了", pic, b.selected.get(0));
+        kit.calm();
+        System.out.println("松手后第一帧" + LabErase.same(first, kit.shot(), "松手第一帧", "drop"));
+    }
 }

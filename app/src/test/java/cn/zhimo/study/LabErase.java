@@ -57,6 +57,10 @@ public class LabErase {
         for (int y = 40; y < 1276; y += 44) ic.drawText("semaphore plate = 1;   P(mutex); 从盘中取出苹果; V(mutex);", 30, y, p);
         for (int s : new int[]{256, 512, 1024, 2048, 4096}) a.pictures.cache.put("pic@" + s, img);
         Item pic = new Item(); pic.kind = 3; pic.image = "pic"; pic.owner = n; pic.x = n.x + n.w + 60; pic.y = n.y - 160; pic.w = 640; pic.h = 324; pic.rebind(n); pic.update(); d.items.add(pic);
+        b.refresh();
+        // 排布会挪节点，以图最终的位置为画面中心
+        RectF at = pic.world();
+        d.cx = at.centerX(); d.cy = at.centerY();
         Random r = new Random(3);
         float k = 2.5f * zoom;
         for (int row = 0; row < 5; row++) for (int col = 0; col < 26; col++) for (int s = 0; s < 6; s++) {

@@ -841,8 +841,10 @@ class BoardView extends View implements Tiles.Source {
 
     /** 放下拖着的对象，让画面缓存重新画上它们。 */
     private void putDown() {
+        if (lifted.isEmpty()) return;
         for (Item it : lifted) spoil(it);
         lifted.clear();
+        tiles.urgent();
     }
 
     private void cancel() {
