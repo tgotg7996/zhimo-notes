@@ -13,7 +13,8 @@ class UpdateKit {
     static ShadowPm pm() { return new ShadowPm(); }
     static class ShadowPm {
         PackageManager real = app().getPackageManager();
-        void self() { sign(shadowOf(real).getInternalMutablePackageInfo(app().getPackageName()), MINE); }
+        /** 本体固定当作版本 11，测试不随真实版本号变。 */
+        void self() { PackageInfo p = shadowOf(real).getInternalMutablePackageInfo(app().getPackageName()); p.setLongVersionCode(11); sign(p, MINE); }
     }
     static void sign(PackageInfo p, Signature s) {
         p.signingInfo = new SigningInfo(); shadowOf(p.signingInfo).setSignatures(new Signature[]{s});

@@ -47,6 +47,31 @@ public class LabUpdateFlow {
         Shelf.purged.remove(d.id);
     }
 
+    /** Mac 接手：先存盘再放 ready，改名成 taken 后枝墨不动手；Mac 装失败删掉 taken，才改由自己装。 */
+    @Test public void macTakesOver() throws Exception {
+        java.io.File ready = Updater.file(k.a, "ready"), taken = Updater.file(k.a, "taken");
+        Doc d = new Doc("更新前"); k.a.store.save(d); k.a.openDoc(k.a.store.load(d.id), false); k.a.board.doc.name = "刚改的名字";
+        k.check(false); k.u.go.performClick(); assertFalse("没存好不放 ready", ready.exists());
+        k.until(ready::exists, "放出 ready");
+        assertEquals("刚改的名字", k.a.store.load(d.id).name); assertEquals(-1, Updater.liveSession);
+        assertTrue(ready.renameTo(taken));
+        for (int i = 0; i < 100; i++) { k.settle(); shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(300)); }
+        assertEquals("Mac 装的时候不能自己也装", -1, Updater.liveSession); assertEquals(Updater.INSTALLING, k.u.state);
+        assertTrue(taken.delete()); k.until(() -> Updater.liveSession != -1, "改由自己装");
+        assertFalse(ready.exists());
+    }
+
+    /** Mac 拿走后一直没装完：给原因，能重试；放弃后 ready 不能留着。 */
+    @Test public void macNeverFinishes() {
+        java.io.File ready = Updater.file(k.a, "ready"), taken = Updater.file(k.a, "taken");
+        k.check(false); k.u.go.performClick(); k.until(ready::exists, "放出 ready"); assertTrue(ready.renameTo(taken));
+        for (int i = 0; i < 250 && k.u.state == Updater.INSTALLING; i++) { k.settle(); shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(300)); }
+        assertEquals(Updater.FAILED, k.u.state); assertEquals("电脑那边没装完，看看数据线", k.u.sub.getText().toString());
+        assertEquals(-1, Updater.liveSession); assertFalse(k.u.layer.isClickable());
+        taken.delete(); k.u.go.performClick(); k.until(ready::exists, "重试又放出 ready");
+        k.a.updater.destroy(); new Updater(k.a); k.settle(); assertFalse("重建界面后收回旧的 ready", ready.exists());
+    }
+
     @Test public void saveFailureAborts() {
         k.check(false);
         k.a.store = new Store(k.a) { @Override synchronized void save(Doc d) throws Exception { throw new java.io.IOException("满了"); } };
@@ -126,8 +151,9 @@ public class LabUpdateFlow {
 
     @Test public void replacedClearsAndToast() {
         Updater.prefs(k.a).edit().putLong("at", System.currentTimeMillis()).commit();
+        try { Updater.file(k.a, "taken").createNewFile(); } catch (java.io.IOException e) { throw new AssertionError(e); }
         new Updater.Replaced().onReceive(k.a, new Intent(Intent.ACTION_MY_PACKAGE_REPLACED));
-        assertFalse(UpdateKit.apk().exists()); assertFalse(UpdateKit.json().exists());
+        assertFalse(UpdateKit.apk().exists()); assertFalse(UpdateKit.json().exists()); assertFalse(Updater.file(k.a, "taken").exists());
         assertEquals(MainActivity.class.getName(), shadowOf((android.app.Application) UpdateKit.app()).getNextStartedActivity().getComponent().getClassName());
         // 版本号变大后第一次启动提示一次
         Updater.prefs(k.a).edit().putLong("seen", 10).commit();

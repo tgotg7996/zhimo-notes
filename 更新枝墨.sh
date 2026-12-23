@@ -1,5 +1,6 @@
 #!/bin/bash
-# 把已构建的 APK 送到平板，让枝墨自己更新。绝不卸载、不清数据、不模拟点击。
+# 把已构建的 APK 送到平板。枝墨存好笔记后放出 ready 文件，这里再经 USB 覆盖安装，平板上不用点确认。
+# 绝不卸载、不清数据、不模拟点击。
 # 用法：./更新枝墨.sh [--now] [--notes "第一条|第二条"] [--build] [--qa] [--dry-run]
 #   默认      只送文件；枝墨在前台就提醒它弹出更新胶囊，不在前台不抢屏幕
 #   --now     送达后立即更新（先在聊天里征得同意）
@@ -16,7 +17,7 @@ while [ $# -gt 0 ]; do
     --build) build=1 ;;
     --dry-run) dry=1 ;;
     --notes) [ $# -ge 2 ] || { echo "--notes 后面要跟内容" >&2; exit 64; }; notes="$2"; shift ;;
-    -h|--help) sed -n '2,6p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,7p' "$0"; exit 0 ;;
     *) echo "不认识的参数：$1" >&2; exit 64 ;;
   esac
   shift
@@ -28,7 +29,7 @@ if [ "$qa" = 1 ]; then pkg=cn.zhimo.study.qa; apk="$HOME/.zhimo-build/test.apk";
 apk="${ZHIMO_APK:-$apk}"
 activity="$pkg/cn.zhimo.study.MainActivity"
 dir="/sdcard/Android/data/$pkg/files/update"
-POLL="${ZHIMO_POLL:-2}"
+POLL="${ZHIMO_POLL:-1}"
 LOG="${ZHIMO_LOG:-$HOME/.zhimo-build/update.log}"
 
 say() { echo "$*"; }
@@ -45,11 +46,11 @@ if [ "$dry" = 1 ]; then
   [ "$build" = 1 ] && say "1. 构建：QA=$qa ./build.sh"
   say "2. 校验 $apk 的签名、包名（${pkg}）和版本号"
   say "3. 确认平板已连接，版本不低于平板现有版本，签名与已装的一致"
-  say "4. 没装过或平板版本 <11：adb install -r（平板弹一次「继续安装」）"
+  say "4. 测试包或平板版本 <13：直接 adb install -r（从没装过才会弹一次「继续安装」）"
   say "5. 否则推送到 ${dir}（apk 先 .part 再改名，update.json 最后写）"
   if [ "$now" = 1 ]; then say "6. am start 通知枝墨立即更新，最多等 60 秒"
   else say "6. 枝墨在前台就提醒它；后台最多等 10 分钟"; fi
-  say "7. 更新完成后拉回枝墨，核对首次安装时间没变"
+  say "7. 枝墨存好笔记放出 ready 后，adb install -r 覆盖安装，拉回枝墨，核对首次安装时间没变"
   exit 0
 fi
 
@@ -128,10 +129,20 @@ if [ "$installed" = 1 ]; then
   [ "$mine" = "$theirs" ] || die "签名不符：这个安装包和平板上的不是同一把钥匙，已停止（不会卸载）"
 fi
 
-if [ "$installed" = 0 ] || [ "$dcode" -lt 11 ]; then
-  say "平板会弹一次，点继续安装，以后就不用了"
+# 13 之前的枝墨不会放 ready；测试包没有用户笔记。这两种直接装
+if [ "$installed" = 0 ] || [ "$dcode" -lt 13 ] || [ "$qa" = 1 ]; then
   front=0
   if foreground; then front=1; fi
+  if [ "$installed" = 0 ]; then
+    say "平板会弹一次，点继续安装，以后就不用了"
+  elif [ "$qa" = 0 ]; then
+    [ "$now" = 1 ] || die "平板上的旧版不会弹更新提示：征得同意后加 --now"
+    # 覆盖安装会直接结束进程；先回桌面，让枝墨在 onStop 里存好笔记
+    if [ "$front" = 1 ]; then
+      adbs shell "am start -a android.intent.action.MAIN -c android.intent.category.HOME" >/dev/null || die "没能让枝墨先存盘，已停止"
+      sleep "${ZHIMO_SETTLE:-2}"
+    fi
+  fi
   out="$(adbs install -r "$apk" 2>&1)" || die "安装失败：$out"
   case "$out" in *Success*) ;; *) die "安装失败：$out" ;; esac
   info || die "装完读不到版本信息"
@@ -156,7 +167,7 @@ sha="$(shasum -a 256 "$apk" | awk '{print $1}')"
 printf '{"code":%s,"name":"%s","notes":[%s],"sha256":"%s"}\n' "$code" "$(json_escape "$name")" "$list" "$sha" > "$WORK/update.json"
 
 # 先撤掉旧的说明，免得 App 拿旧 json 去校验新 apk
-adbs shell "mkdir -p '$dir' && rm -f '$dir/update.json' '$dir/update.apk'" >/dev/null || die "平板上建目录失败"
+adbs shell "mkdir -p '$dir' && rm -f '$dir/update.json' '$dir/update.apk' '$dir/ready' '$dir/taken'" >/dev/null || die "平板上建目录失败"
 adbs push "$apk" "$dir/update.apk.part" >/dev/null || die "推送安装包失败"
 adbs shell "mv -f '$dir/update.apk.part' '$dir/update.apk'" >/dev/null || die "推送安装包失败"
 adbs push "$WORK/update.json" "$dir/update.json.part" >/dev/null || die "推送说明失败"
@@ -178,10 +189,25 @@ fi
 
 # $1 = 最多等几秒
 watch_update() {
-  local start=$SECONDS gone
+  local start=$SECONDS gone out tried=0
   while [ $((SECONDS - start)) -lt "$1" ]; do
     sleep "$POLL"
     info || continue
+    if [ "$dlast" = "$before_last" ] && [ "$tried" = 0 ]; then
+      # 改名是原子的：抢到才装，抢不到说明枝墨还没存好，或已决定自己装
+      case "$(adbs shell "mv '$dir/ready' '$dir/taken' 2>/dev/null && echo claimed" || true)" in
+        *claimed*)
+          tried=1
+          out="$(adbs install -r "$apk" 2>&1)" || true
+          case "$out" in
+            *Success*) adbs shell "rm -f '$dir/update.json' '$dir/update.apk' '$dir/ready' '$dir/taken'" >/dev/null || true
+                       info || continue ;;
+            *) say "USB 覆盖安装没成功，改由枝墨自己装：$out"
+               adbs shell "rm -f '$dir/taken'" >/dev/null || true
+               continue ;;
+          esac ;;
+      esac
+    fi
     if [ "$dlast" = "$before_last" ]; then
       gone="$(adbs shell "[ -f '$dir/update.json' ] || echo gone" || true)"
       case "$gone" in

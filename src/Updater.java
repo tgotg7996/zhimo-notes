@@ -15,12 +15,17 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.*;
 
-/** 自更新：Mac 把 update.apk、update.json 投到外部私有目录，校验后用 PackageInstaller 会话装上。 */
+/**
+ * 自更新：Mac 把 update.apk、update.json 投到外部私有目录，枝墨校验、存好笔记后放一个 ready 文件，
+ * Mac 看到就经 USB 覆盖安装（HyperOS 上不用点确认）。没人接手才用 PackageInstaller 会话自己装，那样系统会弹确认。
+ */
 class Updater {
     static final String ACTION_UPDATE = "cn.zhimo.study.UPDATE";
     static final String ACTION_STATUS = "cn.zhimo.study.INSTALL_STATUS";
     static final int HIDDEN = 0, READY = 1, SAVING = 2, INSTALLING = 3, CONFIRM = 4, FAILED = 5;
     static final long IDLE_MS = 1500, STUCK_MS = 90_000;
+    /** 等 Mac 接手多久；接手后最多等它装多久。 */
+    static final long MAC_WAIT_MS = 8000, MAC_BUSY_MS = 60_000;
     private static final long MAX_APK = 200L << 20;
 
     // 进程级：Activity 重建后仍要认得正在进行的安装
@@ -62,7 +67,10 @@ class Updater {
         buildViews();
         noteUpdated();
         if (liveSession != -1) set(confirm != null ? CONFIRM : INSTALLING);
-        else background(() -> abandonAll(a));
+        else background(() -> {
+            abandonAll(a);
+            file(a, "ready").delete();
+        });
     }
 
     void destroy() {
@@ -145,8 +153,38 @@ class Updater {
         save(SAVING, () -> {
             set(INSTALLING);
             ui.postDelayed(stuckTask, STUCK_MS);
-            background(() -> install(target));
+            long since = SystemClock.uptimeMillis();
+            background(() -> {
+                // 进程随时会被系统换掉，标记必须同步写下
+                prefs(a).edit().putString("sha", target.sha).putLong("at", System.currentTimeMillis()).commit();
+                try (FileOutputStream out = new FileOutputStream(file(a, "ready"))) {
+                    out.write(target.sha.getBytes(StandardCharsets.UTF_8));
+                } catch (IOException e) {
+                    install(target);
+                    return;
+                }
+                waitMac(target, since);
+            });
         });
+    }
+
+    /**
+     * io 线程。改名和删除都是原子的：Mac 把 ready 改名成 taken 就由它装，枝墨先删掉 ready 就由自己装，不会两边同时装。
+     * Mac 装失败会删掉 taken，随即改由自己装。
+     */
+    private void waitMac(Info target, long since) {
+        File ready = file(a, "ready"), taken = file(a, "taken");
+        long waited = SystemClock.uptimeMillis() - since;
+        boolean offered = ready.exists(), busy = taken.exists();
+        if (busy && waited >= MAC_BUSY_MS) {
+            ui.post(() -> {
+                if (state == INSTALLING) fail("电脑那边没装完，看看数据线");
+            });
+        } else if (busy || offered && (waited < MAC_WAIT_MS || !ready.delete())) {
+            ui.postDelayed(() -> {
+                if (state == INSTALLING && !a.isDestroyed()) background(() -> waitMac(target, since));
+            }, 400);
+        } else install(target);
     }
 
     /** 主线程取快照，io 线程落盘；期间挡住画布，存成功才继续。 */
@@ -214,8 +252,6 @@ class Updater {
                 Intent status = new Intent(a, Result.class).setAction(ACTION_STATUS);
                 PendingIntent done = PendingIntent.getBroadcast(a.getApplicationContext(), id, status,
                         PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE);
-                // 进程马上会被系统换掉，标记必须同步写下
-                prefs(a).edit().putString("sha", target.sha).putLong("at", System.currentTimeMillis()).commit();
                 session.commit(done.getIntentSender());
             }
         } catch (Exception e) {
@@ -301,6 +337,8 @@ class Updater {
         int id = liveSession;
         liveSession = -1;
         confirm = null;
+        // 不再等了就收回，免得 Mac 稍后在用户写字时装上
+        background(() -> file(a, "ready").delete());
         if (id != -1) abandon(a.getPackageManager().getPackageInstaller(), id);
     }
 
@@ -331,6 +369,8 @@ class Updater {
 
     static File dir(Context c) { return c.getExternalFilesDir("update"); }
 
+    static File file(Context c, String name) { return new File(dir(c), name); }
+
     static SharedPreferences prefs(Context c) { return c.getSharedPreferences("update", Context.MODE_PRIVATE); }
 
     static void clearFiles(Context c) {
@@ -338,6 +378,8 @@ class Updater {
         if (dir == null) return;
         new File(dir, "update.json").delete();
         new File(dir, "update.apk").delete();
+        new File(dir, "ready").delete();
+        new File(dir, "taken").delete();
     }
 
     /** 没有投递（json 还没写完）返回 null；不合格则删掉两个文件并抛出原因。 */
