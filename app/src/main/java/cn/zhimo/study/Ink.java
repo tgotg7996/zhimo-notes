@@ -43,12 +43,21 @@ class Ink {
 
     void draw(Canvas c, Item it, float zoom) {
         if (it.kind >= IMAGE || it.pts == null || it.pts.length < 3) return;
-        prepare(it);
         c.save();
         c.translate(it.ox(), it.oy());
-        if (it.kind == PENCIL) grain(it.ox(), it.oy());
-        fill(c, it.path, it.kind, it.color, it.width, zoom, it.kind == MARKER && isDot(it));
+        fill(c, it, it.ox(), it.oy(), zoom);
         c.restore();
+    }
+
+    /** 画布已平移到所属节点的位置并按世界坐标缩放。可在后台线程调用（每个线程各有自己的 Ink）。 */
+    void fill(Canvas c, Slot s, float zoom) {
+        if (s.it.pts != null && s.it.pts.length >= 3) fill(c, s.it, s.ox, s.oy, zoom);
+    }
+
+    private void fill(Canvas c, Item it, float ox, float oy, float zoom) {
+        prepare(it);
+        if (it.kind == PENCIL) grain(ox, oy);
+        fill(c, it.path, it.kind, it.color, it.width, zoom, it.kind == MARKER && isDot(it));
     }
 
     /** 画布已平移到 (x, y)，把颗粒贴图挪回画布原点对齐。贴图每 64 格重复一次，只取余数以保住精度。 */
@@ -70,6 +79,8 @@ class Ink {
         Path path = new Path();
         trace(it.pts, it.pts.length / 3, it.kind, it.width, it.sensitivity);
         emit(path, 0, it.kind, it.width);
+        // 包围盒是惰性计算并写回的，趁还没有别的线程看到它先算好
+        path.computeBounds(touched, true);
         it.path = path;
     }
 

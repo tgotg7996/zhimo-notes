@@ -40,7 +40,8 @@ class Item {
     String text;
     float x, y, w, h;
     RectF bounds = new RectF();
-    Path path;
+    /** 笔迹轮廓，由 Ink 按需建好后不再改；后台画图线程也会读，所以是 volatile。 */
+    volatile Path path;
     Object layoutCache;
     float layoutW, layoutSize;
     int layoutColor;

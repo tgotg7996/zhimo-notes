@@ -82,9 +82,10 @@ public class LabErase {
             ArrayList<Float> input = new ArrayList<>(), draw = new ArrayList<>();
             int before = d.items.size();
             long t1 = System.nanoTime();
-            field("dirty").setBoolean(b, true);
+            b.tiles.reset();
             b.draw(cv);
             float full = (System.nanoTime() - t1) / 1e6f;
+            int painted = b.tiles.painted.get();
             for (int row = 0; row < 3; row++) {
                 long t0 = clock;
                 ev(0, 690, 515 + row * 90, t0, t0);
@@ -101,14 +102,8 @@ public class LabErase {
             }
             System.out.printf("%s 缩放%.2f %s 对象%d→%d｜擦除计算 %s｜绘制 %s｜整屏重画一次 %.1f 毫秒%n", kind == 0 ? "钢笔" : "铅笔", zoom, whole == 1 ? "整笔擦" : "像素擦", before, d.items.size(), mid(input), mid(draw), full);
             Assert.assertTrue("确实擦到了东西", before != d.items.size());
-            Assert.assertFalse("擦除途中整屏重画过", ((Wet) field("wet").get(b)).settled());
+            Assert.assertEquals("擦除途中只该补画局部", painted, b.tiles.painted.get());
         }
-    }
-
-    static java.lang.reflect.Field field(String name) throws Exception {
-        java.lang.reflect.Field f = BoardView.class.getDeclaredField(name);
-        f.setAccessible(true);
-        return f;
     }
 
     int[] shot() { b.draw(cv); int[] p = new int[W * H]; bmp.getPixels(p, 0, W, 0, 0, W, H); return p; }
@@ -125,6 +120,29 @@ public class LabErase {
         two.setPixels(now, r.top * W + r.left, W, 0, 0, w, h);
         two.setPixels(full, r.top * W + r.left, W, w + 10, 0, w, h);
         try (java.io.FileOutputStream f = new java.io.FileOutputStream(System.getProperty("out") + "/erase-" + name + ".png")) { two.compress(Bitmap.CompressFormat.PNG, 100, f); }
+    }
+
+    /**
+     * 两张画面肉眼一致。Skia 画近水平的边缘时按 1/4 行取整，位图原点不同会有零星像素差一档（64 级以内），
+     * 看不出来；漏画、错位、颗粒对不齐则会成片出现或差得更多。
+     */
+    static String same(int[] now, int[] full, String what, String file) throws Exception {
+        int bad = LabWet.differ(now, full, 24, 0, 0, -1), most = LabWet.most(now, full, W, 0, 0, -1);
+        String r = "与整屏重画不符 " + bad + " 像素（最大差 " + most + "）";
+        if (bad > 40 || most > 70) dump(now, full, file);
+        Assert.assertTrue(what + "：" + r, bad <= 40 && most <= 70);
+        return r;
+    }
+
+    /** 等后台把四周和底图都备好。 */
+    void calm() {
+        for (int i = 0, calm = 0; calm < 3; i++) {
+            Assert.assertTrue("后台一直停不下来", i < 1500);
+            b.draw(cv);
+            try { Thread.sleep(4); } catch (InterruptedException e) { throw new AssertionError(e); }
+            Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(200));
+            calm = b.tiles.idle() ? calm + 1 : 0;
+        }
     }
 
     /** 沿折线走一趟；draw：每几个事件画一帧。cancel：最后被系统取消。 */
@@ -154,19 +172,19 @@ public class LabErase {
         e.recycle();
     }
 
-    /** 手掌蹭一下（单点拖动或两点缩放）随即被系统取消：画面不动、不整屏重画。真正的平移照常生效。 */
+    /** 手掌蹭一下（单点拖动或两点缩放）随即被系统取消：画面退回原样，已画好的不作废。真正的平移照常生效。 */
     @Test public void palm() throws Exception {
+        Tiles.inline = false;
         scene(.83f, 0);
         b.tool = 3; b.eraserSize = 24;
         go(new Random(1), 20, false);
         int[] before = shot();
-        Wet wet = (Wet) field("wet").get(b);
-        Assert.assertFalse(wet.settled());
         float x = d.cx, y = d.cy, z = d.zoom;
-        field("renderMs").setLong(b, 40);
         clock += 5000;
+        calm();
         for (int two = 0; two < 2; two++) {
             long t = clock += 1000;
+            Assert.assertTrue(b.tiles.steady(b.den * d.zoom));
             hand(MotionEvent.ACTION_DOWN, t, t, 2043, 1405);
             b.draw(cv);
             if (two == 1) hand(MotionEvent.ACTION_POINTER_DOWN | 1 << 8, t, t + 10, 2043, 1405, 2300, 1500);
@@ -179,18 +197,21 @@ public class LabErase {
             if (two == 0) hand(MotionEvent.ACTION_CANCEL, t, t + 60, 1923, 1357);
             else hand(MotionEvent.ACTION_CANCEL, t, t + 60, 1923, 1357, 2336, 1500);
             Assert.assertTrue(d.cx == x && d.cy == y && d.zoom == z);
-            Assert.assertArrayEquals(before, shot());
-            Assert.assertFalse("误触引起了整屏重画", wet.settled());
+            // 两指张开得多时后台可能已换了清晰度，退回后再换回来；单指蹭动则什么都不用重画
+            if (two == 0) Assert.assertTrue("误触让画好的画面作废了", b.tiles.steady(b.den * d.zoom));
+            calm();
+            same(before, shot(), "误触退回", "palm");
         }
         long t = clock += 1000;
         hand(MotionEvent.ACTION_DOWN, t, t, 2000, 1000);
         for (int i = 1; i < 9; i++) hand(MotionEvent.ACTION_MOVE, t, t + i * 8, 2000 - i * 30, 1000);
         hand(MotionEvent.ACTION_UP, t, t + 80, 1760, 1000);
         Assert.assertEquals("正常平移不受影响", 240 / 2.5f / z, d.cx - x, 12);
+        Tiles.inline = true;
         int[] now = shot();
-        field("dirty").setBoolean(b, true);
-        Assert.assertArrayEquals(now, shot());
-        System.out.println("误触取消：画面退回原位、没有整屏重画；正常平移生效");
+        b.tiles.reset();
+        same(now, shot(), "正常平移", "palm");
+        System.out.println("误触取消：画面退回原位；正常平移生效");
     }
 
     /** 擦、写、撤销、重做、中途取消、删选中的图、插文字随机混着来，一直只补画局部；结果必须和整屏重画一致。 */
@@ -203,6 +224,7 @@ public class LabErase {
             Random r = new Random(round);
             StringBuilder log = new StringBuilder("缩放" + zoom + "：");
             for (int lap = 0; lap < 3; lap++) {
+                int painted = b.tiles.painted.get();
                 for (int k = 0; k < 14; k++) {
                     int op = r.nextInt(12);
                     if (op < 5) { b.tool = 3; b.whole = r.nextInt(3) == 0; b.eraserSize = 6 + r.nextInt(40); go(r, 4 + r.nextInt(24), op == 4); log.append(op == 4 ? "擦后取消 " : "擦 "); }
@@ -214,18 +236,10 @@ public class LabErase {
                 }
                 b.clearSelection();
                 int[] now = shot();
-                if (!((Wet) field("wet").get(b)).settled()) patched++;
-                field("dirty").setBoolean(b, true);
+                if (b.tiles.painted.get() == painted) patched++;
+                b.tiles.reset();
                 int[] full = shot();
-                int bad = 0, most = 0;
-                for (int i = 0; i < now.length; i++) if (now[i] != full[i]) for (int c = 0; c < 24; c += 8) {
-                    int g = Math.abs((now[i] >> c & 255) - (full[i] >> c & 255));
-                    most = Math.max(most, g);
-                    if (g > 24) { bad++; break; }
-                }
-                if (bad > 3) dump(now, full, round + "-" + lap);
-                System.out.printf("%s%n  与整屏重画不符 %d 像素（最大差 %d）%n", log, bad, most);
-                Assert.assertTrue(log.toString() + " 不符 " + bad, bad <= 3);
+                System.out.printf("%s%n  %s%n", log, same(now, full, log.toString(), round + "-" + lap));
                 log.setLength(0);
             }
         }

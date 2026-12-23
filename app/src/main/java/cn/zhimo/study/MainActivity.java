@@ -66,7 +66,9 @@ public class MainActivity extends Activity {
     final Handler ui = new Handler(Looper.getMainLooper());
     final ExecutorService io = Executors.newSingleThreadExecutor();
     final ExecutorService decoder = Executors.newFixedThreadPool(2);
-    final HashSet<String> loading = new HashSet<>();
+    /** 正在解码或解码失败过的；排不上队、等着重新要的。 */
+    final HashSet<String> loading = new HashSet<>(), starved = new HashSet<>();
+    private int decoding;
     final float[] widths = {2.4f, 2f, 14f};
     final TextView[] tools = new TextView[6];
     final int[] swatches = {0xffd93636, 0xff17191f, BLUE};
@@ -82,7 +84,6 @@ public class MainActivity extends Activity {
     interface DocAction { void run(Doc d); }
 
     @Override protected void onCreate(Bundle state) {
-        
         super.onCreate(state);
         setTitle("枝墨笔记");
         store = new Store(this);
@@ -241,7 +242,8 @@ public class MainActivity extends Activity {
         chip(top, "全景", () -> board.overview());
         chip(top, "－", () -> board.zoomBy(0.8f));
         zoomText = chip(top, "100%", () -> board.overview());
-        zoomText.setMinWidth(dp(62));
+        // 宽度固定，缩放途中数字一直变也不用重排工具栏
+        zoomText.setWidth(dp(66));
         chip(top, "＋", () -> board.zoomBy(1.25f));
         divider(top);
         chip(top, "图片", () -> { hasPendingPaste = false; pickFile(PICK_IMAGE, "image/*"); });
@@ -413,11 +415,18 @@ public class MainActivity extends Activity {
         return g;
     }
 
-    void updateZoom(){if(zoomText!=null&&board.doc!=null){zoomText.setText(board.doc.zoom <= 0 ? "适配" : (board.doc.zoom < .1f ? String.format(Locale.ROOT,"%.1f%%",board.doc.zoom*100) : Math.round(board.doc.zoom * 100) + "%"));}}
+    /** 文字没变就不设：setText 会让整条工具栏重新排版。 */
+    private static void label(TextView v, String text) { if (!text.contentEquals(v.getText())) v.setText(text); }
+
+    void updateZoom() {
+        if (zoomText == null || board.doc == null) return;
+        float z = board.doc.zoom;
+        label(zoomText, z <= 0 ? "适配" : z < .1f ? String.format(Locale.ROOT, "%.1f%%", z * 100) : Math.round(z * 100) + "%");
+    }
 
     void status() {
         if (board == null || board.doc == null || pinButton == null) return;
-        if(!board.doc.name.contentEquals(title.getText()))title.setText(board.doc.name);
+        label(title, board.doc.name);
         updateZoom();
 
         for (int i = 0; i < tools.length; i++) tools[i].setSelected(board.tool == i);
@@ -443,7 +452,7 @@ public class MainActivity extends Activity {
             else if (t == 1) bText = String.format(Locale.CHINA, "铅笔 %.1f", widths[1]);
             else if (t == 2) bText = String.format(Locale.CHINA, "马克笔 %.0f", widths[2]);
             else bText = String.format(Locale.CHINA, "橡皮 %.0f", board.eraserSize);
-            if (!bText.contentEquals(brushChip.getText())) brushChip.setText(bText);
+            label(brushChip, bText);
         }
         if (adjustChip != null) {
             adjustChip.setSelected(board.adjustNodes);
@@ -452,7 +461,7 @@ public class MainActivity extends Activity {
             if (cascadeChip != null) cascadeChip.setSelected(board.adjustCascade);
             if (soloChip != null) soloChip.setSelected(!board.adjustCascade);
             if (autoSpaceChip != null) {
-                autoSpaceChip.setText(board.maps.autoSpace ? "自动避让：开" : "自动避让：关");
+                label(autoSpaceChip, board.maps.autoSpace ? "自动避让：开" : "自动避让：关");
                 autoSpaceChip.setSelected(board.maps.autoSpace);
             }
         }
@@ -465,13 +474,13 @@ public class MainActivity extends Activity {
             if(action==6)name=board.whole?"像素擦":"整笔擦";
             if(action==17)name="绑定";
             String text=(i+1)+" · "+name;
-            if(!text.contentEquals(quick[i].getText()))quick[i].setText(text);
+            label(quick[i], text);
         }
         fingerButton.setSelected(board.finger);
         pinButton.setVisibility(board.pinned == null ? View.GONE : View.VISIBLE);
         if(board.pinned!=null){
             String t=board.pinned.title;
-            pinButton.setText("解除锁定 · "+(t.length()>10?t.substring(0,10)+"…":t));
+            label(pinButton, "解除锁定 · "+(t.length()>10?t.substring(0,10)+"…":t));
             pinButton.setSelected(true);
         }
         undoButton.setAlpha(board.canUndo() ? 1f : 0.35f);
@@ -1066,6 +1075,11 @@ public class MainActivity extends Activity {
         saveBrushPrefs();
         super.onPause();
     }
+    @Override public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (board != null && level >= TRIM_MEMORY_RUNNING_LOW) board.trim();
+    }
+
     @Override protected void onStop() {
         if (board != null) board.settleNow();
         if (library != null && !library.isOpen()) capture();
@@ -1534,6 +1548,7 @@ public class MainActivity extends Activity {
         });
     }
 
+    /** 取图片，没有合适清晰度的就后台解码，好了通知画布；先用手头别的清晰度顶着，一张都没有时返回 null。 */
     Bitmap image(String filename, int desiredPixels) {
         int bucket = 256;
         while (bucket < desiredPixels && bucket < 4096) bucket *= 2;
@@ -1541,18 +1556,41 @@ public class MainActivity extends Activity {
         String key = filename + "@" + pixels;
         Bitmap ready = cache.get(key);
         if (ready != null) return ready;
-        if (loading.size()<10 && !decoder.isShutdown() && loading.add(key)) decoder.execute(() -> {
-            try {
-                Bitmap b = decode(new File(store.images(), filename), pixels, null);
-                ui.post(() -> {
-                    cache.put(key, b);
-                    loading.remove(key);
-                    board.imageReady();
-                });
-            } catch (Exception | OutOfMemoryError e) {
-                // 保留 loading 标记，避免损坏的图片被反复解码
+        if (!loading.contains(key) && !decoder.isShutdown()) {
+            if (decoding >= 10) starved.add(filename);
+            else {
+                loading.add(key);
+                decoding++;
+                decoder.execute(() -> decodeFor(filename, pixels, key));
             }
+        }
+        return anyImage(filename);
+    }
+
+    private void decodeFor(String filename, int pixels, String key) {
+        Bitmap b = null;
+        try {
+            b = decode(new File(store.images(), filename), pixels, null);
+        } catch (Exception | OutOfMemoryError e) {
+            // 保留 loading 标记，避免损坏的图片被反复解码
+        }
+        Bitmap got = b;
+        ui.post(() -> {
+            decoding--;
+            if (got != null) {
+                cache.put(key, got);
+                loading.remove(key);
+                board.imageReady(filename);
+            }
+            // 刚才排不上队的，让画布重新来要一次
+            ArrayList<String> again = new ArrayList<>(starved);
+            starved.clear();
+            for (String name : again) board.imageReady(name);
         });
+    }
+
+    /** 已解码的任意清晰度，优先大的。 */
+    Bitmap anyImage(String filename) {
         for (int s = 4096; s >= 256; s /= 2) {
             Bitmap other = cache.get(filename + "@" + s);
             if (other != null) return other;

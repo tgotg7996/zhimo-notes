@@ -3,6 +3,7 @@ package cn.zhimo.study;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.os.SystemClock;
 import android.text.Layout;
@@ -17,11 +18,11 @@ import android.view.ViewConfiguration;
 import android.widget.Toast;
 import java.util.*;
 
-class BoardView extends View {
+/** 画布：手势、工具、书写归属、撤销重做。画面由 Tiles 缓存，内容怎么画见 Scene。 */
+class BoardView extends View implements Tiles.Source {
     private static final int NONE = 0, DRAW = 1, ERASE = 2, RECT = 3, MOVE = 4, SCALE = 5, PAN = 6, PINCH = 7, IGNORE = 8, MENU = 9, ADJUST = 10;
     final SelectionBar menu;
-    private static final float CELL = 512, MAX_ZOOM = 64;
-    private static final int BG = 0xfffbfcff;
+    private static final float MAX_ZOOM = 64;
 
     Doc doc;
     Maps maps = new Maps();
@@ -31,7 +32,6 @@ class BoardView extends View {
     Node pinned;
     ArrayList<Item> selected = new ArrayList<>();
 
-    private static class Slot { Item it; RectF r; double z; int stamp; boolean big; }
     private static class Change {
         ArrayList<Item> del = new ArrayList<>(), add = new ArrayList<>();
         ArrayList<Integer> delAt = new ArrayList<>(), addAt = new ArrayList<>();
@@ -42,57 +42,29 @@ class BoardView extends View {
     private final Ink ink = new Ink();
     private final Nib nib = new Nib();
     final HoverCue hover;
-    private final float den, slop;
+    final float den;
+    private final float slop;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Paint cardPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final TextPaint textPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG | Paint.LINEAR_TEXT_FLAG);
-    private static final float TEXT_K = 4f;
     private final ArrayList<Cmd> undos = new ArrayList<>(), redos = new ArrayList<>();
-    private final IdentityHashMap<Item, Slot> slots = new IdentityHashMap<>();
-    private final HashMap<Long, ArrayList<Slot>> grid = new HashMap<>();
-    private final ArrayList<Slot> big = new ArrayList<>(), found = new ArrayList<>();
+    private final SpatialIndex slots = new SpatialIndex();
     private final HashSet<Node> shown = new HashSet<>();
+    /** 正被拖动或缩放的对象：画面缓存里没有它们，由 onDraw 直接画在手势位置上。 */
     private final Set<Item> lifted = Collections.newSetFromMap(new IdentityHashMap<Item, Boolean>());
-    private final ArrayList<String> missing = new ArrayList<>();
-    private final ArrayList<Integer> missingSize = new ArrayList<>();
     private final RectF view = new RectF(), content = new RectF(), tmp = new RectF(), box = new RectF(), band = new RectF();
-    private int stamp;
-    private boolean contentDirty = true, dirty = true, rough, crowded;
-    /** 缓存画好之后又变了的几块（世界坐标）。擦除、撤销只补画这些地方，不整屏重画。 */
-    private final ArrayList<RectF> damage = new ArrayList<>();
-    private Bitmap cache;
-    private Canvas cacheCanvas;
-    private float cacheX, cacheY, cacheScale;
+    private boolean contentDirty = true;
+    final Tiles tiles = new Tiles(this);
+    private final Scene scene = new Scene();
     private final Wet wet = new Wet();
     private final RectF inked = new RectF();
+    private final Rect inkedPx = new Rect();
     private float liveX, liveY, liveScale;
-    private long renderMs,lastRender;
-    /** 平移/缩放途中整屏重画的最短间隔；手一碰就被系统取消、且不超过这么久的，当作手掌误触。单位毫秒。 */
-    private static final int REDRAW_MS = 110, PALM_MS = 400;
+    /** 手一碰就被系统取消、且不超过这么久的，当作手掌误触。单位毫秒。 */
+    private static final int PALM_MS = 400;
     /** 手指落下时的画面位置与时刻。 */
     private float homeX, homeY, homeZoom;
     private long handAt;
-    private final Paint preview = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private float[] simplified = new float[256];
-    private void coarse(Canvas c, Slot slot) {
-        Item it = slot.it; float[] p=it.pts;
-        if(p.length<3)return;
-        preview.setColor(it.color);
-        preview.setAlpha(it.kind==2?96:it.kind==1?130:230);
-        preview.setStrokeWidth(Math.max(.75f / scale(),it.width*.85f));
-        preview.setStrokeCap(Paint.Cap.ROUND);
-        int end=p.length-3, k=0;
-        int step=3*Math.max(1,(p.length/3)/12);
-        float x=it.ox(), y=it.oy();
-        if((slot.r.width()+slot.r.height())*scale()<2||end==0){c.drawPoint(x+p[0],y+p[1],preview);return;}
-        for(int j=0;j<end;j+=step){
-            int t=Math.min(end,j+step);
-            simplified[k++]=x+p[j];simplified[k++]=y+p[j+1];simplified[k++]=x+p[t];simplified[k++]=y+p[t+1];
-        }
-        c.drawLines(simplified,0,k,preview);
-    }
-    private float[] dots = new float[2];
-
     private int mode, activeId, pinchA, pinchB;
     private boolean moved, byFinger;
     boolean dragHover;
@@ -124,8 +96,7 @@ class BoardView extends View {
                 if (!byFinger) return;
                 Item textItem = hitText(worldX, worldY);
                 if (textItem == null) return;
-                lifted.clear();
-                dirty = true;
+                putDown();
                 mode = IGNORE;
                 invalidate();
                 performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
@@ -191,6 +162,8 @@ class BoardView extends View {
         mode = NONE;
         menu.reset();
         doc = d;
+        lifted.clear();
+        tiles.reset();
         undos.clear();
         redos.clear();
         selected.clear();
@@ -350,283 +323,79 @@ class BoardView extends View {
         shown.clear();
         shown.addAll(maps.shown);
         slots.clear();
-        grid.clear();
-        big.clear();
         for (int i = 0; i < doc.items.size(); i++) index(doc.items.get(i), i);
         for (int i = selected.size() - 1; i >= 0; i--)
-            if (!slots.containsKey(selected.get(i))) selected.remove(i);
+            if (!slots.has(selected.get(i))) selected.remove(i);
         if(selected.isEmpty())menu.reset();
         if (pinned != null && !shown.contains(pinned)) pinned = null;
-        contentDirty = dirty = true;
+        contentDirty = true;
+        tiles.restage();
     }
-
-    private static int cell(float v) { return (int) Math.floor(v / CELL); }
-    private static long key(int x, int y) { return ((long) x << 32) ^ (y & 0xffffffffL); }
 
     private void index(Item it, double z) {
-        if (it.owner != null && !shown.contains(it.owner)) return;
-        Slot s = new Slot();
-        s.it = it;
-        s.r = it.world();
-        s.z = z;
-        slots.put(it, s);
-        int l = cell(s.r.left), r = cell(s.r.right), t = cell(s.r.top), b = cell(s.r.bottom);
-        s.big = (long) (r - l + 1) * (b - t + 1) > 48;
-        if (s.big) big.add(s);
-        else for (int x = l; x <= r; x++)
-            for (int y = t; y <= b; y++) {
-                ArrayList<Slot> list = grid.get(key(x, y));
-                if (list == null) grid.put(key(x, y), list = new ArrayList<>());
-                list.add(s);
-            }
-    }
-
-    private void unindex(Item it) {
-        Slot s = slots.remove(it);
-        if (s == null) return;
-        if (s.big) big.remove(s);
-        else for (int x = cell(s.r.left); x <= cell(s.r.right); x++)
-            for (int y = cell(s.r.top); y <= cell(s.r.bottom); y++) {
-                ArrayList<Slot> list = grid.get(key(x, y));
-                if (list != null) list.remove(s);
-            }
-    }
-
-    private void query(RectF q) {
-        found.clear();
-        stamp++;
-        long cells = (long) (cell(q.right) - cell(q.left) + 1) * (cell(q.bottom) - cell(q.top) + 1);
-        if (cells > 256 || cells > slots.size()) {
-            for (Item it : doc.items) {
-                Slot s = slots.get(it);
-                if (s != null && RectF.intersects(s.r, q)) found.add(s);
-            }
-            return;
-        }
-        for (int x = cell(q.left); x <= cell(q.right); x++)
-            for (int y = cell(q.top); y <= cell(q.bottom); y++) {
-                ArrayList<Slot> list = grid.get(key(x, y));
-                if (list != null) for (Slot s : list) take(s, q);
-            }
-        for (Slot s : big) take(s, q);
-        Collections.sort(found, (m, n) -> Double.compare(m.z, n.z));
-    }
-
-    private void take(Slot s, RectF q) {
-        if (s.stamp != stamp && RectF.intersects(s.r, q)) {
-            s.stamp = stamp;
-            found.add(s);
-        }
+        if (it.owner == null || shown.contains(it.owner)) slots.add(it, z);
     }
 
     private float scale() { return doc.zoom * den; }
-    private float wx(float x) { return doc.cx + (x - getWidth() / 2f) / scale(); }
-    private float wy(float y) { return doc.cy + (y - getHeight() / 2f) / scale(); }
+    /** 世界原点在屏幕上的位置。除双指缩放途中外都取整，小块才能与屏幕像素一一对应，平移时字迹不发虚。 */
+    private double originX() { return origin(getWidth() / 2.0 - doc.cx * (double) scale()); }
+    private double originY() { return origin(getHeight() / 2.0 - doc.cy * (double) scale()); }
+    private double origin(double v) { return mode == PINCH ? v : Math.rint(v); }
+    private float wx(float x) { return (float) ((x - originX()) / scale()); }
+    private float wy(float y) { return (float) ((y - originY()) / scale()); }
     float screenToWorldX(float x) { return doc == null || doc.zoom <= 0 ? 0 : wx(x); }
     float screenToWorldY(float y) { return doc == null || doc.zoom <= 0 ? 0 : wy(y); }
 
     private void camera(Canvas c) {
-        c.translate(getWidth() / 2f, getHeight() / 2f);
+        c.translate((float) originX(), (float) originY());
         c.scale(scale(), scale());
-        c.translate(-doc.cx, -doc.cy);
     }
 
     @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
-        cache = null;
-        wet.dropLive();
-        wet.dropDone();
+        wet.drop();
         ink.endLive();
         if (w <= 0 || h <= 0) return;
-        cache = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-        cacheCanvas = new Canvas(cache);
-        dots = new float[2 * (w / 14 + 3) * (h / 14 + 3)];
-        dirty = true;
         if (doc != null) {
             if (doc.zoom <= 0 || (ow>0 && oh>0 && doc.zoom<.65f && (w>ow*1.35f || h>oh*1.35f))) overview();
             else a.status();
         }
     }
 
-    private void render() {
-        long start = System.nanoTime();
-        float s = scale(), w = getWidth(), h = getHeight();
-        view.set(wx(0), wy(0), wx(w), wy(h));
-        missing.clear();
-        missingSize.clear();
-        query(view);
-        crowded = found.size() > 1200;
-        rough = crowded && doc.zoom>=.22f && (mode==PINCH||mode==PAN);
-        scene(cacheCanvas, 0, 0, w, h, view);
-        wet.dropDone();
-        damage.clear();
-        cacheX = doc.cx;
-        cacheY = doc.cy;
-        cacheScale = s;
-        dirty = false;
-        lastRender = android.os.SystemClock.uptimeMillis();
-        renderMs = (System.nanoTime() - start) / 1000000;
+    /** Tiles 要画 area 时来取内容。图片在这里换成已解码的位图，没解码好的会触发解码，好了走 imageReady。 */
+    @Override public Scene.Shot shot(float scale, float mag, RectF area) {
+        Scene.Shot s = new Scene.Shot(scale, mag, den);
+        s.plate = maps.plate();
+        s.slots = slots.query(area);
+        if (!lifted.isEmpty()) s.slots.removeIf(q -> lifted.contains(q.it));
+        HashMap<String, Float> size = new HashMap<>();
+        for (Slot q : s.slots) if (q.it.kind == 3) {
+            float side = Math.max(q.r.width(), q.r.height()) * scale;
+            Float old = size.get(q.it.image);
+            if (old == null || old < side) size.put(q.it.image, side);
+        }
+        for (Map.Entry<String, Float> e : size.entrySet()) {
+            // 底图只求有，不为它单独解码一份小图
+            Bitmap b = mag > 1 ? a.anyImage(e.getKey()) : null;
+            s.pictures.put(e.getKey(), b != null ? b : picture(e.getKey(), e.getValue()));
+        }
+        return s;
     }
 
-    /** 只补画变了的几块，画法与整屏重画相同，其余像素不动。变动太大时返回 false，不如整屏重画。 */
-    private boolean patch() {
-        float w = getWidth(), h = getHeight(), area = 0;
-        for (RectF r : damage) {
-            onScreen(r);
-            if (!r.intersect(0, 0, w, h)) r.setEmpty();
-            area += r.width() * r.height();
-        }
-        if (area > w * h * .4f) return false;
-        for (RectF r : damage) {
-            if (r.isEmpty()) continue;
-            float l = r.left - Wet.MARGIN - 1, t = r.top - Wet.MARGIN - 1, right = r.right + Wet.MARGIN + 1, bottom = r.bottom + Wet.MARGIN + 1;
-            // 重压的笔画会略微超出自己的包围盒，查找范围再放宽一点
-            RectF near = new RectF(wx(l) - 4, wy(t) - 4, wx(right) + 4, wy(bottom) + 4);
-            query(near);
-            wet.patch(r, cache, q -> scene(q, l, t, right, bottom, near));
-        }
-        damage.clear();
-        return true;
-    }
+    private Bitmap picture(String name, float side) { return a.image(name, Math.max(64, Math.min(4096, (int) side))); }
 
-    /** 底色、点阵、导图和 found 里的内容。l t r b 为屏幕像素范围，area 是对应的世界坐标范围。 */
-    private void scene(Canvas c, float l, float t, float r, float b, RectF area) {
-        float s = scale(), w = getWidth(), h = getHeight();
-        c.drawColor(BG);
-        float gap = Math.max(.0001f,24 * s);
-        while (gap < 16*den) gap *= 2;
-        while (gap > 35*den) gap *= .5f;
-        float x0 = (w / 2 - doc.cx * s) % gap, y0 = (h / 2 - doc.cy * s) % gap;
-        int n = 0;
-        for (float x = x0 - gap; x < w + gap; x += gap) {
-            if (x < l - gap || x > r + gap) continue;
-            for (float y = y0 - gap; y < h + gap && n + 1 < dots.length; y += gap) {
-                if (y < t - gap || y > b + gap) continue;
-                dots[n++] = x;
-                dots[n++] = y;
-            }
-        }
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeCap(Paint.Cap.ROUND);
-        paint.setStrokeWidth(1.3f * den);
-        paint.setColor(0x20425878);
-        c.drawPoints(dots, 0, n, paint);
-        c.save();
-        camera(c);
-        maps.draw(c, area, doc.zoom);
-        for (int i = 0; i < found.size(); i++) {
-            Slot q = found.get(i);
-            if (lifted.contains(q.it)) continue;
-            if(q.it.kind<3 && crowded && (doc.zoom<.22f || rough)) coarse(c,q);
-            else item(c,q);
-        }
-        c.restore();
-    }
+    @Override public void redraw() { postInvalidateOnAnimation(); }
 
+    /** 手势拖着的对象，直接画在屏幕画布上。 */
     private void item(Canvas c, Slot s) {
-        if (s.it.kind < 3) {
-            ink.draw(c, s.it, doc.zoom);
-            return;
-        }
-        if (s.it.kind == 4) {
-            drawText(c, s);
-            return;
-        }
-        int size = Math.max(64, Math.min(4096, (int) (Math.max(s.r.width(), s.r.height()) * scale())));
-        Bitmap b = a.image(s.it.image, size);
-        paint.setStyle(Paint.Style.FILL);
-        paint.setColor(b == null ? 0xffe4e4e4 : 0xff000000);
-        if (b == null) {
-            c.drawRect(s.r, paint);
-            missing.add(s.it.image);
-            missingSize.add(size);
-        } else c.drawBitmap(b, null, s.r, paint);
-    }
-
-    private StaticLayout textLayout(Item it, float innerW) {
-        String str = it.text == null ? "" : it.text;
-        float fontSize = Math.max(4f, it.width);
-        if (it.layoutCache instanceof StaticLayout
-                && Math.abs(it.layoutW - innerW) < 0.05f
-                && Math.abs(it.layoutSize - fontSize) < 0.05f
-                && it.layoutColor == it.color
-                && str.equals(it.layoutText)) {
-            return (StaticLayout) it.layoutCache;
-        }
-        TextPaint tp = new TextPaint(textPaint);
-        tp.setTextSize(fontSize * TEXT_K);
-        tp.setColor(it.color);
-        int wPx = Math.max(1, Math.round(innerW * TEXT_K));
-        StaticLayout layout = StaticLayout.Builder.obtain(str, 0, str.length(), tp, wPx)
-                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-                .setLineSpacing(0f, 1.35f)
-                .setIncludePad(false)
-                .build();
-        it.layoutCache = layout;
-        it.layoutW = innerW;
-        it.layoutSize = fontSize;
-        it.layoutColor = it.color;
-        it.layoutText = str;
-        return layout;
-    }
-
-    void measureTextItem(Item it, float maxInnerW) {
-        float fontSize = Math.max(6f, it.width);
-        float padX = fontSize * 0.7f, padY = fontSize * 0.55f;
-        String str = it.text == null ? "" : it.text;
-        TextPaint tp = new TextPaint(textPaint);
-        tp.setTextSize(fontSize * TEXT_K);
-        tp.setColor(it.color);
-        int wPx = Math.max(1, Math.round(Math.max(40f, maxInnerW) * TEXT_K));
-        StaticLayout probe = StaticLayout.Builder.obtain(str, 0, str.length(), tp, wPx)
-                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-                .setLineSpacing(0f, 1.35f)
-                .setIncludePad(false)
-                .build();
-        float widest = 0f;
-        for (int i = 0; i < probe.getLineCount(); i++) widest = Math.max(widest, probe.getLineWidth(i));
-        float innerW = Math.max(fontSize * 1.5f, Math.min(maxInnerW, widest / TEXT_K + 2f));
-        it.layoutCache = null;
-        StaticLayout layout = textLayout(it, innerW);
-        it.w = innerW + padX * 2f;
-        it.h = Math.max(fontSize * 1.35f, layout.getHeight() / TEXT_K) + padY * 2f;
-        it.update();
-    }
-
-    private void drawText(Canvas c, Slot s) {
-        Item it = s.it;
-        float fontSize = Math.max(4f, it.width);
-        float padX = fontSize * 0.7f, padY = fontSize * 0.55f;
-        float r = Math.max(3f, fontSize * 0.45f);
-        cardPaint.setStyle(Paint.Style.FILL);
-        cardPaint.setColor(0xF7FFFFFF);
-        c.drawRoundRect(s.r, r, r, cardPaint);
-        cardPaint.setStyle(Paint.Style.STROKE);
-        cardPaint.setStrokeWidth(Math.max(0.8f / Math.max(doc.zoom, 0.05f), fontSize * 0.07f));
-        cardPaint.setColor(0xFFD5DFEE);
-        c.drawRoundRect(s.r, r, r, cardPaint);
-        if (doc.zoom * fontSize < 2.2f) {
-            cardPaint.setStyle(Paint.Style.FILL);
-            cardPaint.setColor((it.color & 0x00FFFFFF) | 0x66000000);
-            float lineH = Math.max(2f, fontSize * 0.5f);
-            for (float yy = s.r.top + padY; yy + lineH < s.r.bottom - padY * 0.5f; yy += fontSize * 1.35f) {
-                c.drawRect(s.r.left + padX, yy, Math.max(s.r.left + padX + 4f, s.r.right - padX), yy + lineH, cardPaint);
-            }
-            return;
-        }
-        float innerW = Math.max(fontSize, s.r.width() - padX * 2f);
-        StaticLayout layout = textLayout(it, innerW);
-        c.save();
-        c.clipRect(s.r);
-        c.translate(s.r.left + padX, s.r.top + padY);
-        c.scale(1f / TEXT_K, 1f / TEXT_K);
-        layout.draw(c);
-        c.restore();
+        if (s.it.kind < 3) ink.draw(c, s.it, doc.zoom);
+        else if (s.it.kind == 4) scene.text(c, s, doc.zoom);
+        else scene.picture(c, s, picture(s.it.image, Math.max(s.r.width(), s.r.height()) * scale()));
     }
 
     Item hitText(float wx, float wy) {
         float pad = 6f / Math.max(doc.zoom, 0.1f);
         RectF q = new RectF(wx - pad, wy - pad, wx + pad, wy + pad);
-        query(q);
+        ArrayList<Slot> found = slots.query(q);
         for (int i = found.size() - 1; i >= 0; i--) {
             Slot s = found.get(i);
             if (s.it.kind == 4 && s.r.contains(wx, wy)) return s.it;
@@ -636,66 +405,61 @@ class BoardView extends View {
 
     /** 文件界面用的封面：当前画面居中裁成 4:3，缩到 640 宽。 */
     Bitmap cover() {
-        if (doc == null || cache == null || doc.zoom <= 0 || busy()) return null;
-        if (dirty || cacheX != doc.cx || cacheY != doc.cy || cacheScale != scale() || !wet.settled() || !damage.isEmpty()) render();
-        int w = cache.getWidth(), h = cache.getHeight();
-        int cw = Math.max(4, Math.min(w, h * 4 / 3)), ch = Math.max(3, cw * 3 / 4);
-        Bitmap piece = Bitmap.createBitmap(cache, (w - cw) / 2, Math.max(0, (h - ch) / 2), cw, Math.min(h, ch));
+        int w = getWidth(), h = getHeight();
+        if (doc == null || w <= 0 || h <= 0 || doc.zoom <= 0 || busy()) return null;
+        int cw = Math.max(4, Math.min(w, h * 4 / 3)), ch = Math.min(h, Math.max(3, cw * 3 / 4));
         // 逐次减半，细笔迹缩小后不至于断掉
+        float k = cw >= 1280 ? .5f : 1;
+        Bitmap piece = Bitmap.createBitmap(Math.round(cw * k), Math.round(ch * k), Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(piece);
+        c.drawColor(Scene.BG);
+        c.scale(k, k);
+        c.translate(-(w - cw) / 2, -(h - ch) / 2);
+        tiles.copy(c, originX(), originY(), scale(), w, h);
         while (piece.getWidth() >= 1280)
             piece = Bitmap.createScaledBitmap(piece, piece.getWidth() / 2, piece.getHeight() / 2, true);
-        Bitmap out = Bitmap.createScaledBitmap(piece, 640, 480, true);
-        return out == cache ? cache.copy(Bitmap.Config.ARGB_8888, false) : out;
-    }
-
-    /** 世界坐标范围 -> 屏幕像素范围，四周多留 2 像素给抗锯齿。 */
-    private RectF onScreen(RectF r) {
-        float s = scale(), x = getWidth() / 2f - doc.cx * s, y = getHeight() / 2f - doc.cy * s;
-        r.set(r.left * s + x - 2, r.top * s + y - 2, r.right * s + x + 2, r.bottom * s + y + 2);
-        return r;
+        return Bitmap.createScaledBitmap(piece, 640, 480, true);
     }
 
     /** 正在写的这一笔：只重画这一帧变了的一小段。画法与落定后完全相同，抬笔时像素不变。 */
     private void liveInk(boolean done) {
-        if (liveX != doc.cx || liveY != doc.cy || liveScale != scale()) {
-            wet.dropLive();
+        float s = scale();
+        if (liveX != doc.cx || liveY != doc.cy || liveScale != s) {
+            wet.drop();
             ink.endLive();
             liveX = doc.cx;
             liveY = doc.cy;
-            liveScale = scale();
+            liveScale = s;
         }
-        if (ink.buildLive(nib, done, inked, (Wet.MARGIN + 4) / scale())) wet.paint(onScreen(inked), getWidth(), getHeight(), q -> {
-            camera(q);
+        if (!ink.buildLive(nib, done, inked, (Easel.MARGIN + 4) / s)) return;
+        int ox = (int) originX(), oy = (int) originY();
+        inkedPx.set((int) Math.floor(inked.left * (double) s) - 2, (int) Math.floor(inked.top * (double) s) - 2,
+                (int) Math.ceil(inked.right * (double) s) + 2, (int) Math.ceil(inked.bottom * (double) s) + 2);
+        if (!inkedPx.intersect(-ox, -oy, getWidth() - ox, getHeight() - oy)) return;
+        wet.paint(inkedPx, q -> {
+            q.scale(s, s);
             ink.paintLive(q, nib, color, doc.zoom);
         });
     }
 
-    void imageReady() {dirty=true;postInvalidateOnAnimation();}
+    /** 一张图片解码好了：只重画用到它的地方。 */
+    void imageReady(String name) {
+        for (Slot s : slots.all()) if (s.it.kind == 3 && name.equals(s.it.image)) spoil(s.it);
+        postInvalidateOnAnimation();
+    }
+
     @Override protected void onDraw(Canvas c) {
-        c.drawColor(BG);
-        if (doc == null || cache == null || doc.zoom <= 0) return;
-        for (int i = 0; i < missing.size(); i++)
-            if (a.image(missing.get(i), missingSize.get(i)) != null) {
-                dirty = true;
-                break;
-            }
+        c.drawColor(Scene.BG);
+        if (doc == null || getWidth() == 0 || doc.zoom <= 0) return;
         float s = scale();
-        // 平移/缩放途中被笔尖打断时，缓存可能还是粗略画法，必须补画清晰版本
-        if (rough && mode != PAN && mode != PINCH) dirty = true;
-        boolean stale = dirty || cacheX != doc.cx || cacheY != doc.cy || cacheScale != s;
-        if (stale) {
-            // 手刚按下的一瞬间也先挪动旧画面，等确定是在平移再重画
-            long wait = Math.max(lastRender, handAt) + REDRAW_MS - SystemClock.uptimeMillis();
-            if ((mode == PAN || mode == PINCH) && renderMs > 10 && !dirty && wait > 0) postInvalidateDelayed(wait);
-            else render();
-        } else if (!damage.isEmpty() && !patch()) render();
-        float r = s / cacheScale;
-        c.save();
-        c.translate(getWidth() / 2f * (1 - r) + (cacheX - doc.cx) * s, getHeight() / 2f * (1 - r) + (cacheY - doc.cy) * s);
-        c.scale(r, r);
-        c.drawBitmap(cache, 0, 0, null);
+        double ox = originX(), oy = originY();
+        view.set(wx(0), wy(0), wx(getWidth()), wy(getHeight()));
+        tiles.frame(c, ox, oy, s, getWidth(), getHeight(), mode == PINCH ? Tiles.PINCH : mode == PAN ? Tiles.PAN : Tiles.STILL,
+                mode == DRAW || mode == ERASE || mode == ADJUST);
         if (mode == DRAW) liveInk(false);
-        else wet.dropLive();
+        else wet.drop();
+        c.save();
+        c.translate((float) ox, (float) oy);
         wet.draw(c);
         c.restore();
         c.save();
@@ -815,6 +579,9 @@ class BoardView extends View {
         super.onAttachedToWindow();
         if (spaceDirty) postDelayed(settleTask, OP_SETTLE_MS);
     }
+
+    /** 系统内存紧张：放掉屏幕外的画面。 */
+    void trim() { tiles.trim(); }
 
     @Override public boolean onTouchEvent(MotionEvent e) {
         if (doc == null || doc.zoom <= 0) return true;
@@ -943,7 +710,7 @@ class BoardView extends View {
             strokeGap = lastTime == 0 ? Long.MAX_VALUE : Math.max(0, e.getEventTime() - lastTime);
             nib.begin(t, width, sensitivity, doc.zoom, den);
             ink.endLive();
-            wet.dropLive();
+            wet.drop();
             requestUnbufferedDispatch(e);
             nib.add(worldX, worldY, byFinger ? .52f : e.getPressure(i), e.getEventTime());
         }
@@ -963,8 +730,10 @@ class BoardView extends View {
             anchorY = t ? box.bottom : box.top;
         } else if (box.contains(worldX, worldY)) mode = MOVE;
         else return false;
-        lifted.addAll(selected);
-        dirty = true;
+        for (Item it : selected) {
+            spoil(it);
+            lifted.add(it);
+        }
         invalidate();
         return true;
     }
@@ -1073,9 +842,8 @@ class BoardView extends View {
             float k = 8 / doc.zoom;
             boolean tapped = !moved;
             if (tapped) band.set(worldX - k, worldY - k, worldX + k, worldY + k);
-            query(band);
             selected.clear();
-            for (Slot s : found)
+            for (Slot s : slots.query(band))
                 if (tapped || band.contains(s.r) || band.contains(s.r.centerX(), s.r.centerY())) selected.add(s.it);
             if (tapped && selected.size() > 1) {
                 Item top = selected.get(selected.size() - 1);
@@ -1085,11 +853,16 @@ class BoardView extends View {
             if (tapped && selected.isEmpty()) tap();
             a.status();
         } else if (done == MOVE || done == SCALE) {
-            lifted.clear();
-            dirty = true;
+            putDown();
             if (moved) replaceSelected(it -> it.transform(anchorX, anchorY, factor, moveX, moveY));
         }
         invalidate();
+    }
+
+    /** 放下拖着的对象，让画面缓存重新画上它们。 */
+    private void putDown() {
+        for (Item it : lifted) spoil(it);
+        lifted.clear();
     }
 
     private void cancel() {
@@ -1106,10 +879,7 @@ class BoardView extends View {
             for (int i = erasing.size() - 1; i >= 0; i--) apply(erasing.get(i), true);
             erasing = null;
         }
-        if (!lifted.isEmpty()) {
-            lifted.clear();
-            dirty = true;
-        }
+        putDown();
         nib.clear();
         mode = IGNORE;
         invalidate();
@@ -1191,10 +961,9 @@ class BoardView extends View {
     }
 
     private Slot neighbor(RectF r, float dx, float dy) {
-        query(new RectF(r.left - dx, r.top - dy, r.right + dx, r.bottom + dy));
         Slot best = null;
         float distance = Float.MAX_VALUE;
-        for (Slot s : found) {
+        for (Slot s : slots.query(new RectF(r.left - dx, r.top - dy, r.right + dx, r.bottom + dy))) {
             float x = Math.max(0, Math.max(s.r.left - r.right, r.left - s.r.right));
             float y = Math.max(0, Math.max(s.r.top - r.bottom, r.top - s.r.bottom));
             float d = x * x + y * y;
@@ -1210,10 +979,12 @@ class BoardView extends View {
         Change c = new Change();
         c.add.add(it);
         c.addAt.add(doc.items.size());
-        boolean wetted = live && !dirty && cache != null && cacheX == doc.cx && cacheY == doc.cy && cacheScale == scale();
+        boolean wetted = live && tiles.steady(scale());
         apply(c, false, !wetted);
-        if (wetted && slots.containsKey(it)) {
-            wet.settle();
+        Slot s = wetted ? slots.get(it) : null;
+        if (s != null) {
+            wet.settle(tiles);
+            tiles.stamped(spread(s));
             ink.prepare(it);
         }
         inkChanged(it.owner, it.kind < 3 ? PEN_SETTLE_MS : OP_SETTLE_MS);
@@ -1228,8 +999,7 @@ class BoardView extends View {
     private void erase(float x1, float y1, float x2, float y2) {
         float r = eraserSize / 2 / doc.zoom;
         RectF q = new RectF(Math.min(x1, x2) - r, Math.min(y1, y2) - r, Math.max(x1, x2) + r, Math.max(y1, y2) + r);
-        query(q);
-        for (Slot s : new ArrayList<>(found)) {
+        for (Slot s : slots.query(q)) {
             if (s.it.kind >= 3) continue;
             ArrayList<Item> rest = ink.cut(s.it, x1, y1, x2, y2, r, whole);
             int at = rest == null ? -1 : doc.items.lastIndexOf(s.it);
@@ -1255,7 +1025,7 @@ class BoardView extends View {
         for (int i = out.size() - 1; i >= 0; i--) {
             doc.items.remove((int) outAt.get(i));
             if (redraw) spoil(out.get(i));
-            unindex(out.get(i));
+            slots.remove(out.get(i));
         }
         for (int i = 0; i < in.size(); i++) {
             int at = inAt.get(i);
@@ -1270,20 +1040,18 @@ class BoardView extends View {
         contentDirty = true;
     }
 
-    /** 记下 it 占的地方，下一帧补画；相交的几块并成一块。已经要整屏重画时不用记。 */
+    /** it 占的地方要补画。 */
     private void spoil(Item it) {
         Slot s = slots.get(it);
-        if (dirty || s == null) return;
+        if (s != null) tiles.damage(spread(s));
+    }
+
+    /** 重压时墨迹最宽可达 1.5 倍笔宽，比包围盒略大；文字卡片的边框也压在盒子边上。 */
+    private static RectF spread(Slot s) {
         RectF r = new RectF(s.r);
-        // 重压时墨迹最宽可达 1.5 倍笔宽，比包围盒略大；文字卡片的边框也压在盒子边上
-        float pad = it.width * .3f + 1;
+        float pad = s.it.width * .3f + 1;
         r.inset(-pad, -pad);
-        for (int i = damage.size() - 1; i >= 0; i--) {
-            if (!RectF.intersects(damage.get(i), r)) continue;
-            r.union(damage.remove(i));
-            i = damage.size();
-        }
-        damage.add(r);
+        return r;
     }
 
     private void push(Runnable f, Runnable b, ArrayList<Change> changes, Node ref) {
@@ -1369,7 +1137,7 @@ class BoardView extends View {
         inkChanged(ownerOf(c), OP_SETTLE_MS);
         selected.clear();
         selected.addAll(c.add);
-        selected.retainAll(slots.keySet());
+        selected.removeIf(it -> !slots.has(it));
         ArrayList<Change> list = new ArrayList<>();
         list.add(c);
         push(null, null, list, null);
@@ -1443,10 +1211,7 @@ class BoardView extends View {
     void clearSelection() {
         menu.reset();
         selected.clear();
-        if (!lifted.isEmpty()) {
-            lifted.clear();
-            dirty = true;
-        }
+        putDown();
         invalidate();
     }
 
@@ -1457,7 +1222,7 @@ class BoardView extends View {
         replaceOne(target, it -> {
             float oldInner = Math.max(180f, it.w - it.width * 1.4f);
             it.text = clean;
-            measureTextItem(it, Math.max(oldInner, 320f));
+            Scene.measure(it, Math.max(oldInner, 320f));
         });
     }
 
@@ -1470,7 +1235,7 @@ class BoardView extends View {
     }
 
     void selectOne(Item target) {
-        if (doc == null || target == null || !slots.containsKey(target)) return;
+        if (doc == null || target == null || !slots.has(target)) return;
         tool = 4;
         menu.reset();
         selected.clear();
@@ -1498,7 +1263,7 @@ class BoardView extends View {
         inkChanged(ownerOf(c), OP_SETTLE_MS);
         int selAt = selected.indexOf(target);
         if (selAt >= 0) {
-            if (replacement != null && slots.containsKey(replacement)) selected.set(selAt, replacement);
+            if (replacement != null && slots.has(replacement)) selected.set(selAt, replacement);
             else selected.remove(selAt);
         }
         if (selected.isEmpty()) menu.reset();
@@ -1535,7 +1300,7 @@ class BoardView extends View {
         tool = 4;
         menu.reset();
         selected.clear();
-        if (slots.containsKey(it)) selected.add(it);
+        if (slots.has(it)) selected.add(it);
         a.status();
         invalidate();
     }
@@ -1552,7 +1317,7 @@ class BoardView extends View {
         it.width = z < 0.5f ? Math.min(36f, 16f / (z * 2f)) : z > 2f ? Math.max(8f, 32f / z) : 16f;
         float viewW = doc.zoom > 0 && getWidth() > 0 ? getWidth() / scale() : 640f;
         float maxInnerW = Math.max(180f, Math.min(420f, viewW * 0.52f));
-        measureTextItem(it, maxInnerW);
+        Scene.measure(it, maxInnerW);
         it.x = wx - it.w * 0.15f;
         it.y = wy - it.h * 0.5f;
         it.update();
@@ -1565,7 +1330,7 @@ class BoardView extends View {
         tool = 4;
         menu.reset();
         selected.clear();
-        if (slots.containsKey(it)) selected.add(it);
+        if (slots.has(it)) selected.add(it);
         a.status();
         invalidate();
         return it;
@@ -1582,7 +1347,7 @@ class BoardView extends View {
         if (!contentDirty) return;
         content.setEmpty();
         for (Node n : maps.shown) content.union(n.x, n.y - n.h / 2, n.x + n.w, n.y + n.h / 2);
-        for (Slot s : slots.values()) content.union(s.r);
+        for (Slot s : slots.all()) content.union(s.r);
         contentDirty = false;
     }
 
@@ -1597,7 +1362,6 @@ class BoardView extends View {
     }
 
     private void viewChanged() {
-        if (mode==IGNORE && found.size()>1200) dirty=true;
         invalidate();
         a.status();
         a.changed();

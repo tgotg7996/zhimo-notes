@@ -12,14 +12,15 @@ class Maps {
     ArrayList<Node> shown = new ArrayList<Node>();
     boolean autoSpace = true;
 
-    private static final int ROOT = 0, CHAPTER = 1, TOPIC = 2, LESSON = 3, DETAIL = 4;
-    private static final float HGAP = 52, VGAP = 10, BUTTON_OFFSET = 13, BUTTON_RADIUS = 9;
+    static final int ROOT = 0, CHAPTER = 1, TOPIC = 2, LESSON = 3, DETAIL = 4;
+    static final float BUTTON_OFFSET = 13, BUTTON_RADIUS = 9;
+    private static final float HGAP = 52, VGAP = 10;
     private static final float ROOT_GAP = 72, SNAP_DISTANCE = 120;
     // 自动避让：只有真实二维碰撞才让位，让位量按 STEP 取整，避免每加一笔就微调一次
     private static final float NODE_SLACK = 4f, INK_SLACK = 16f, AIR = 12f, STEP = 24f;
     private static final float ATTACH_X = 160f, ATTACH_UP = 40f, ATTACH_DOWN = 72f, MAX_REACH = 2400f;
     private static final float NONE = Float.NEGATIVE_INFINITY;
-    private static final int NAVY = 0xFF153E75, BLUE = 0xFF3B82F6, DARK = 0xFF374151;
+    static final int NAVY = 0xFF153E75, BLUE = 0xFF3B82F6, DARK = 0xFF374151;
     private static final int[] PALETTE = {0xFF3B82F6, 0xFF10B981, 0xFFF59E0B, 0xFF8B5CF6, 0xFFEC4899};
 
     private static class Info {
@@ -104,6 +105,7 @@ class Maps {
         }
     }
     private final ArrayList<Info> infos = new ArrayList<Info>();
+    private Plate plate;
     private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG | Paint.LINEAR_TEXT_FLAG);
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint line = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -128,6 +130,7 @@ class Maps {
         shown.clear();
         infos.clear();
         notes.clear();
+        plate = null;
         if (autoSpace) collectNotes(d.items);
         IdentityHashMap<Node, Info> old = cache;
         cache = new IdentityHashMap<Node, Info>();
@@ -455,95 +458,27 @@ class Maps {
         return info.style > CHAPTER ? n.y + n.h / 2 : n.y;
     }
 
-    void draw(Canvas c, RectF viewport, float zoom) {
-        float stroke = Math.max(1.8f, 0.8f / Math.max(zoom, 0.001f));
-        line.setStrokeWidth(stroke);
-        for (int i = 0; i < infos.size(); i++) {
-            Info info = infos.get(i);
-            Info p = info.parent;
-            if (p == null) continue;
-            Node a = p.node, b = info.node;
-            float x1 = a.x + a.w, y1 = anchor(p, a), x2 = b.x, y2 = anchor(info, b);
-            if (viewport != null && (x2 < viewport.left || x1 > viewport.right
-                    || Math.max(y1, y2) + stroke < viewport.top
-                    || Math.min(y1, y2) - stroke > viewport.bottom)) continue;
-            line.setColor(info.style == CHAPTER ? info.accent : BLUE);
-            float start = x1 + BUTTON_OFFSET, mid = (start + x2) / 2;
-            path.rewind();
-            path.moveTo(x1, y1);
-            path.lineTo(start, y1);
-            path.cubicTo(mid, y1, mid, y2, x2, y2);
-            c.drawPath(path, line);
-        }
-        for (int i = 0; i < infos.size(); i++) {
+    /** 当前排布的不可变快照，供任意线程绘制。排布一变就换一份新的。 */
+    Plate plate() {
+        if (plate != null) return plate;
+        IdentityHashMap<Info, Integer> at = new IdentityHashMap<Info, Integer>();
+        Plate.Cell[] cells = new Plate.Cell[infos.size()];
+        for (int i = 0; i < cells.length; i++) {
             Info info = infos.get(i);
             Node n = info.node;
-            if (viewport != null && (n.x > viewport.right
-                    || n.x + n.w + BUTTON_OFFSET + BUTTON_RADIUS < viewport.left
-                    || n.y - n.h / 2 > viewport.bottom
-                    || n.y + n.h / 2 + BUTTON_RADIUS < viewport.top)) continue;
-            drawNode(c, info, zoom);
+            Plate.Cell c = cells[i] = new Plate.Cell();
+            at.put(info, i);
+            c.parent = info.parent == null ? null : cells[at.get(info.parent)];
+            c.x = n.x; c.y = n.y; c.w = n.w; c.h = n.h;
+            c.anchor = anchor(info, n);
+            c.style = info.style; c.accent = info.accent; c.fill = info.fill;
+            c.size = info.size; c.lineHeight = info.lineHeight; c.prefix = info.prefix; c.labelWidth = info.labelWidth;
+            c.label = info.label; c.number = info.number;
+            c.lines = info.lines.toArray(new String[0]);
+            c.kids = !n.kids.isEmpty();
+            c.collapsed = n.collapsed;
         }
-    }
-
-    private void drawNode(Canvas c, Info info, float zoom) {
-        Node n = info.node;
-        float top = n.y - n.h / 2, base = anchor(info, n);
-        if (info.style == ROOT) {
-            fill.setColor(NAVY);
-            rect.set(n.x, top, n.x + n.w, top + n.h);
-            c.drawRoundRect(rect, n.h / 2, n.h / 2, fill);
-        } else if (info.style == CHAPTER) {
-            fill.setColor(info.fill);
-            rect.set(n.x, top, n.x + n.w, top + n.h);
-            c.drawRoundRect(rect, 10, 10, fill);
-        } else {
-            line.setColor(BLUE);
-            c.drawLine(n.x, base, n.x + n.w, base, line);
-        }
-        if (zoom < 0.18f && info.style > CHAPTER) {
-            fill.setColor(info.label != null ? BLUE : 0xFF9CA3AF);
-            c.drawRect(n.x + 4, n.y - 4, n.x + n.w - 4, n.y + 4, fill);
-        } else {
-            float x = n.x + (info.style == ROOT ? 24 : info.style == CHAPTER ? 14 : 8);
-            float first = n.y - (info.lines.size() - 1) * info.lineHeight / 2;
-            if (info.number != null) {
-                fill.setColor(info.accent);
-                float cx = x + 10;
-                c.drawCircle(cx, n.y, 11, fill);
-                style(13, true, 0xFFFFFFFF, Paint.Align.CENTER);
-                c.drawText(info.number, cx, n.y + 4.7f, text);
-                // 带课号的章节节点不存在：课号节点使用 LESSON 样式
-                x += info.prefix;
-            } else if (info.label != null) {
-                fill.setColor(BLUE);
-                rect.set(x, first - 10, x + info.labelWidth, first + 10);
-                c.drawRoundRect(rect, 6, 6, fill);
-                style(13, true, 0xFFFFFFFF, Paint.Align.CENTER);
-                c.drawText(info.label, rect.centerX(), first + 4.7f, text);
-                x += info.prefix;
-            }
-            style(info.size, info.style <= TOPIC, info.style == ROOT ? 0xFFFFFFFF : DARK, Paint.Align.LEFT);
-            for (int i = 0; i < info.lines.size(); i++) {
-                c.drawText(info.lines.get(i), x, first + i * info.lineHeight + info.size * 0.36f, text);
-            }
-        }
-        if (n.kids.isEmpty()) return;
-        float bx = n.x + n.w + BUTTON_OFFSET;
-        line.setColor(info.style == CHAPTER ? info.accent : BLUE);
-        c.drawLine(n.x + n.w, base, bx, base, line);
-        fill.setColor(0xFFFFFFFF);
-        c.drawCircle(bx, base, BUTTON_RADIUS, fill);
-        c.drawCircle(bx, base, BUTTON_RADIUS, line);
-        c.drawLine(bx - 4, base, bx + 4, base, line);
-        if (n.collapsed) c.drawLine(bx, base - 4, bx, base + 4, line);
-    }
-
-    private void style(float size, boolean heavy, int color, Paint.Align align) {
-        text.setTextSize(size);
-        text.setTypeface(heavy ? bold : normal);
-        text.setColor(color);
-        text.setTextAlign(align);
+        return plate = new Plate(cells);
     }
 
     Node hit(float x, float y, float tolerance) {

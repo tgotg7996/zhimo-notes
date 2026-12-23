@@ -9,6 +9,7 @@ import java.nio.file.Files;
 public class TestApp extends Application {
     @Override public void onCreate() {
         super.onCreate();
+        Tiles.inline = true;
         MainActivity.fileSource = f -> ImageDecoder.createSource(ByteBuffer.wrap(Files.readAllBytes(f.toPath())));
     }
 }

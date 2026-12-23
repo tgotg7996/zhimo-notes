@@ -55,18 +55,14 @@ public class LabWet {
         return n;
     }
 
-    static int most(int[] a, int[] z, float x, float y, float far) {
+    static int most(int[] a, int[] z, int W, float x, float y, float far) {
         int most = 0;
         for (int i = 0; i < a.length; i++) if (Math.hypot(i % W - x, i / W - y) > far)
             for (int k = 0; k < 24; k += 8) most = Math.max(most, Math.abs((a[i] >> k & 255) - (z[i] >> k & 255)));
         return most;
     }
 
-    void redraw() throws Exception {
-        java.lang.reflect.Field f = BoardView.class.getDeclaredField("dirty");
-        f.setAccessible(true);
-        f.setBoolean(b, true);
-    }
+    void redraw() { b.tiles.reset(); }
 
     @Test public void incrementalEqualsFull() throws Exception {
         String[] name = {"钢笔", "铅笔", "马克笔"};
@@ -100,11 +96,11 @@ public class LabWet {
                 for (Sim.S v : l) if (v.t <= z.t - 12) old = v;
                 float far = kind == 2 ? 0 : Math.max(6.5f * width[kind] * zoom * 2.5f, (float) Math.hypot(z.x - old.x, z.y - old.y)) + 6;
                 worstUp = Math.max(worstUp, differ(live, up, 24, z.x, z.y, far));
-                mostUp = Math.max(mostUp, most(live, up, z.x, z.y, far));
+                mostUp = Math.max(mostUp, most(live, up, W, z.x, z.y, far));
                 redraw();
                 int[] full = shot();
                 worstMid = Math.max(worstMid, differ(up, full, 24, 0, 0, -1));
-                mostMid = Math.max(mostMid, most(up, full, 0, 0, -1));
+                mostMid = Math.max(mostMid, most(up, full, W, 0, 0, -1));
             }
             log.append(String.format("缩放%.2f %s：抬笔前后跳变 %d 像素（最大差 %d）；增量与整屏重画不符 %d 像素（最大差 %d）%n", zoom, name[kind], worstUp, mostUp, worstMid, mostMid));
             // 对照：0.6.3 在平板上由显卡直接画，抬笔时每笔有 126～306 个像素差值超过 24
