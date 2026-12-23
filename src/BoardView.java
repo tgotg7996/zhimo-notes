@@ -57,7 +57,9 @@ class BoardView extends View {
     private final ArrayList<Integer> missingSize = new ArrayList<>();
     private final RectF view = new RectF(), content = new RectF(), tmp = new RectF(), box = new RectF(), band = new RectF();
     private int stamp;
-    private boolean contentDirty = true, dirty = true, rough;
+    private boolean contentDirty = true, dirty = true, rough, crowded;
+    /** 缓存画好之后又变了的几块（世界坐标）。擦除、撤销只补画这些地方，不整屏重画。 */
+    private final ArrayList<RectF> damage = new ArrayList<>();
     private Bitmap cache;
     private Canvas cacheCanvas;
     private float cacheX, cacheY, cacheScale;
@@ -65,6 +67,11 @@ class BoardView extends View {
     private final RectF inked = new RectF();
     private float liveX, liveY, liveScale;
     private long renderMs,lastRender;
+    /** 平移/缩放途中整屏重画的最短间隔；手一碰就被系统取消、且不超过这么久的，当作手掌误触。单位毫秒。 */
+    private static final int REDRAW_MS = 110, PALM_MS = 400;
+    /** 手指落下时的画面位置与时刻。 */
+    private float homeX, homeY, homeZoom;
+    private long handAt;
     private final Paint preview = new Paint(Paint.ANTI_ALIAS_FLAG);
     private float[] simplified = new float[256];
     private void coarse(Canvas c, Slot slot) {
@@ -443,44 +450,76 @@ class BoardView extends View {
     private void render() {
         long start = System.nanoTime();
         float s = scale(), w = getWidth(), h = getHeight();
-        cacheCanvas.drawColor(BG);
-        float gap = Math.max(.0001f,24 * s);
-        while (gap < 16*den) gap *= 2;
-        while (gap > 35*den) gap *= .5f;
-        float x0 = (w / 2 - doc.cx * s) % gap, y0 = (h / 2 - doc.cy * s) % gap;
-        int n = 0;
-        for (float x = x0 - gap; x < w + gap; x += gap)
-            for (float y = y0 - gap; y < h + gap && n + 1 < dots.length; y += gap) {
-                dots[n++] = x;
-                dots[n++] = y;
-            }
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeCap(Paint.Cap.ROUND);
-        paint.setStrokeWidth(1.3f * den);
-        paint.setColor(0x20425878);
-        cacheCanvas.drawPoints(dots, 0, n, paint);
         view.set(wx(0), wy(0), wx(w), wy(h));
-        cacheCanvas.save();
-        camera(cacheCanvas);
-        maps.draw(cacheCanvas, view, doc.zoom);
         missing.clear();
         missingSize.clear();
         query(view);
-        rough = found.size()>1200 && doc.zoom>=.22f && (mode==PINCH||mode==PAN);
-        for (int i = 0; i < found.size(); i++) {
-            Slot q = found.get(i);
-            if (lifted.contains(q.it)) continue;
-            if(q.it.kind<3 && found.size()>1200 && (doc.zoom<.22f || rough)) coarse(cacheCanvas,q);
-            else item(cacheCanvas,q);
-        }
-        cacheCanvas.restore();
+        crowded = found.size() > 1200;
+        rough = crowded && doc.zoom>=.22f && (mode==PINCH||mode==PAN);
+        scene(cacheCanvas, 0, 0, w, h, view);
         wet.dropDone();
+        damage.clear();
         cacheX = doc.cx;
         cacheY = doc.cy;
         cacheScale = s;
         dirty = false;
         lastRender = android.os.SystemClock.uptimeMillis();
         renderMs = (System.nanoTime() - start) / 1000000;
+    }
+
+    /** 只补画变了的几块，画法与整屏重画相同，其余像素不动。变动太大时返回 false，不如整屏重画。 */
+    private boolean patch() {
+        float w = getWidth(), h = getHeight(), area = 0;
+        for (RectF r : damage) {
+            onScreen(r);
+            if (!r.intersect(0, 0, w, h)) r.setEmpty();
+            area += r.width() * r.height();
+        }
+        if (area > w * h * .4f) return false;
+        for (RectF r : damage) {
+            if (r.isEmpty()) continue;
+            float l = r.left - Wet.MARGIN - 1, t = r.top - Wet.MARGIN - 1, right = r.right + Wet.MARGIN + 1, bottom = r.bottom + Wet.MARGIN + 1;
+            // 重压的笔画会略微超出自己的包围盒，查找范围再放宽一点
+            RectF near = new RectF(wx(l) - 4, wy(t) - 4, wx(right) + 4, wy(bottom) + 4);
+            query(near);
+            wet.patch(r, cache, q -> scene(q, l, t, right, bottom, near));
+        }
+        damage.clear();
+        return true;
+    }
+
+    /** 底色、点阵、导图和 found 里的内容。l t r b 为屏幕像素范围，area 是对应的世界坐标范围。 */
+    private void scene(Canvas c, float l, float t, float r, float b, RectF area) {
+        float s = scale(), w = getWidth(), h = getHeight();
+        c.drawColor(BG);
+        float gap = Math.max(.0001f,24 * s);
+        while (gap < 16*den) gap *= 2;
+        while (gap > 35*den) gap *= .5f;
+        float x0 = (w / 2 - doc.cx * s) % gap, y0 = (h / 2 - doc.cy * s) % gap;
+        int n = 0;
+        for (float x = x0 - gap; x < w + gap; x += gap) {
+            if (x < l - gap || x > r + gap) continue;
+            for (float y = y0 - gap; y < h + gap && n + 1 < dots.length; y += gap) {
+                if (y < t - gap || y > b + gap) continue;
+                dots[n++] = x;
+                dots[n++] = y;
+            }
+        }
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeCap(Paint.Cap.ROUND);
+        paint.setStrokeWidth(1.3f * den);
+        paint.setColor(0x20425878);
+        c.drawPoints(dots, 0, n, paint);
+        c.save();
+        camera(c);
+        maps.draw(c, area, doc.zoom);
+        for (int i = 0; i < found.size(); i++) {
+            Slot q = found.get(i);
+            if (lifted.contains(q.it)) continue;
+            if(q.it.kind<3 && crowded && (doc.zoom<.22f || rough)) coarse(c,q);
+            else item(c,q);
+        }
+        c.restore();
     }
 
     private void item(Canvas c, Slot s) {
@@ -598,7 +637,7 @@ class BoardView extends View {
     /** 文件界面用的封面：当前画面居中裁成 4:3，缩到 640 宽。 */
     Bitmap cover() {
         if (doc == null || cache == null || doc.zoom <= 0 || busy()) return null;
-        if (dirty || cacheX != doc.cx || cacheY != doc.cy || cacheScale != scale() || !wet.settled()) render();
+        if (dirty || cacheX != doc.cx || cacheY != doc.cy || cacheScale != scale() || !wet.settled() || !damage.isEmpty()) render();
         int w = cache.getWidth(), h = cache.getHeight();
         int cw = Math.max(4, Math.min(w, h * 4 / 3)), ch = Math.max(3, cw * 3 / 4);
         Bitmap piece = Bitmap.createBitmap(cache, (w - cw) / 2, Math.max(0, (h - ch) / 2), cw, Math.min(h, ch));
@@ -644,7 +683,12 @@ class BoardView extends View {
         // 平移/缩放途中被笔尖打断时，缓存可能还是粗略画法，必须补画清晰版本
         if (rough && mode != PAN && mode != PINCH) dirty = true;
         boolean stale = dirty || cacheX != doc.cx || cacheY != doc.cy || cacheScale != s;
-        if (stale && !((mode == PAN || mode == PINCH) && renderMs > 10 && !dirty && android.os.SystemClock.uptimeMillis()-lastRender<110)) render();
+        if (stale) {
+            // 手刚按下的一瞬间也先挪动旧画面，等确定是在平移再重画
+            long wait = Math.max(lastRender, handAt) + REDRAW_MS - SystemClock.uptimeMillis();
+            if ((mode == PAN || mode == PINCH) && renderMs > 10 && !dirty && wait > 0) postInvalidateDelayed(wait);
+            else render();
+        } else if (!damage.isEmpty() && !patch()) render();
         float r = s / cacheScale;
         c.save();
         c.translate(getWidth() / 2f * (1 - r) + (cacheX - doc.cx) * s, getHeight() / 2f * (1 - r) + (cacheY - doc.cy) * s);
@@ -778,6 +822,10 @@ class BoardView extends View {
         if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN && stylus(e, i)) hover.land(stylus(e, i));
         if (action == MotionEvent.ACTION_DOWN) {
             cancel();
+            homeX = doc.cx;
+            homeY = doc.cy;
+            homeZoom = doc.zoom;
+            handAt = stylus(e, i) ? 0 : SystemClock.uptimeMillis();
             getParent().requestDisallowInterceptTouchEvent(true);
             if (!stylus(e, i) && e.getEventTime() - penUp < 250) mode = IGNORE;
             else begin(e, i);
@@ -823,6 +871,13 @@ class BoardView extends View {
         } else if (action == MotionEvent.ACTION_CANCEL) {
             cancel();
             mode = NONE;
+            // 写字时手掌蹭到屏幕，系统随后会取消这次触摸：画面退回原位，也就不必整屏重画
+            if (handAt != 0 && e.getEventTime() - e.getDownTime() < PALM_MS) {
+                doc.cx = homeX;
+                doc.cy = homeY;
+                doc.zoom = homeZoom;
+                a.updateZoom();
+            }
         }
         return true;
     }
@@ -1150,17 +1205,16 @@ class BoardView extends View {
 
     private void append(Item it) { append(it, false); }
 
-    /** live：就是刚写完、已经在湿墨层里的那一笔。其他内容走整屏重画。 */
+    /** live：就是刚写完、已经在湿墨层里的那一笔，不必再画。 */
     private void append(Item it, boolean live) {
         Change c = new Change();
         c.add.add(it);
         c.addAt.add(doc.items.size());
-        boolean valid = !dirty && cache != null && cacheX == doc.cx && cacheY == doc.cy && cacheScale == scale();
-        apply(c, false);
-        Slot s = slots.get(it);
-        if (valid && s != null && live) {
+        boolean wetted = live && !dirty && cache != null && cacheX == doc.cx && cacheY == doc.cy && cacheScale == scale();
+        apply(c, false, !wetted);
+        if (wetted && slots.containsKey(it)) {
             wet.settle();
-            dirty = false;
+            ink.prepare(it);
         }
         inkChanged(it.owner, it.kind < 3 ? PEN_SETTLE_MS : OP_SETTLE_MS);
         ArrayList<Change> list = new ArrayList<>();
@@ -1192,11 +1246,15 @@ class BoardView extends View {
         }
     }
 
-    private void apply(Change c, boolean reverse) {
+    private void apply(Change c, boolean reverse) { apply(c, reverse, true); }
+
+    /** redraw：画面上对应的地方需要补画。 */
+    private void apply(Change c, boolean reverse, boolean redraw) {
         ArrayList<Item> out = reverse ? c.add : c.del, in = reverse ? c.del : c.add;
         ArrayList<Integer> outAt = reverse ? c.addAt : c.delAt, inAt = reverse ? c.delAt : c.addAt;
         for (int i = out.size() - 1; i >= 0; i--) {
             doc.items.remove((int) outAt.get(i));
+            if (redraw) spoil(out.get(i));
             unindex(out.get(i));
         }
         for (int i = 0; i < in.size(); i++) {
@@ -1207,8 +1265,25 @@ class BoardView extends View {
             Slot next = at + 1 < doc.items.size() ? slots.get(doc.items.get(at + 1)) : null;
             double z = prev == null ? (next == null ? 0 : next.z - 1) : next == null || next.z <= prev.z ? prev.z + 1e-5 : (prev.z + next.z) / 2;
             index(in.get(i), z);
+            if (redraw) spoil(in.get(i));
         }
-        contentDirty = dirty = true;
+        contentDirty = true;
+    }
+
+    /** 记下 it 占的地方，下一帧补画；相交的几块并成一块。已经要整屏重画时不用记。 */
+    private void spoil(Item it) {
+        Slot s = slots.get(it);
+        if (dirty || s == null) return;
+        RectF r = new RectF(s.r);
+        // 重压时墨迹最宽可达 1.5 倍笔宽，比包围盒略大；文字卡片的边框也压在盒子边上
+        float pad = it.width * .3f + 1;
+        r.inset(-pad, -pad);
+        for (int i = damage.size() - 1; i >= 0; i--) {
+            if (!RectF.intersects(damage.get(i), r)) continue;
+            r.union(damage.remove(i));
+            i = damage.size();
+        }
+        damage.add(r);
     }
 
     private void push(Runnable f, Runnable b, ArrayList<Change> changes, Node ref) {
@@ -1368,8 +1443,10 @@ class BoardView extends View {
     void clearSelection() {
         menu.reset();
         selected.clear();
-        lifted.clear();
-        dirty = true;
+        if (!lifted.isEmpty()) {
+            lifted.clear();
+            dirty = true;
+        }
         invalidate();
     }
 

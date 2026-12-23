@@ -19,6 +19,9 @@ class Ink {
 
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final BitmapShader grain;
+    /** 颗粒贴图的位置。始终按画布原点对齐：书写时还不知道这一笔归哪个节点，若落定后改按节点对齐，颗粒会跳一下。 */
+    private final Matrix grainAt = new Matrix();
+    private float grainX, grainY;
 
     Ink() {
         int size = 64;
@@ -32,25 +35,42 @@ class Ink {
         Bitmap mask = source.extractAlpha();
         source.recycle();
         grain = new BitmapShader(mask, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT);
-        Matrix matrix = new Matrix();
-        matrix.setScale(GRAIN_SCALE, GRAIN_SCALE);
-        grain.setLocalMatrix(matrix);
+        grainAt.setScale(GRAIN_SCALE, GRAIN_SCALE);
+        grain.setLocalMatrix(grainAt);
         paint.setStrokeCap(Paint.Cap.ROUND);
         paint.setStrokeJoin(Paint.Join.ROUND);
     }
 
     void draw(Canvas c, Item it, float zoom) {
         if (it.kind >= IMAGE || it.pts == null || it.pts.length < 3) return;
-        if (it.path == null) {
-            Path path = new Path();
-            trace(it.pts, it.pts.length / 3, it.kind, it.width, it.sensitivity);
-            emit(path, 0, it.kind, it.width);
-            it.path = path;
-        }
+        prepare(it);
         c.save();
         c.translate(it.ox(), it.oy());
+        if (it.kind == PENCIL) grain(it.ox(), it.oy());
         fill(c, it.path, it.kind, it.color, it.width, zoom, it.kind == MARKER && isDot(it));
         c.restore();
+    }
+
+    /** 画布已平移到 (x, y)，把颗粒贴图挪回画布原点对齐。贴图每 64 格重复一次，只取余数以保住精度。 */
+    private void grain(float x, float y) {
+        float tile = 64 * GRAIN_SCALE;
+        x = -x % tile;
+        y = -y % tile;
+        if (x == grainX && y == grainY) return;
+        grainX = x;
+        grainY = y;
+        grainAt.setScale(GRAIN_SCALE, GRAIN_SCALE);
+        grainAt.postTranslate(x, y);
+        grain.setLocalMatrix(grainAt);
+    }
+
+    /** 先建好轮廓。抬笔时顺手做掉，免得写了很多笔之后第一次整屏重画要一口气补建。 */
+    void prepare(Item it) {
+        if (it.path != null) return;
+        Path path = new Path();
+        trace(it.pts, it.pts.length / 3, it.kind, it.width, it.sensitivity);
+        emit(path, 0, it.kind, it.width);
+        it.path = path;
     }
 
     /** 实时笔迹：与落定共用造型、轮廓和画笔设置。长笔画的前段冻结，每帧只重建尾部。 */
@@ -127,6 +147,7 @@ class Ink {
     }
 
     void paintLive(Canvas c, Nib nib, int color, float zoom) {
+        grain(0, 0);
         fill(c, live, nib.kind, color, nib.width, zoom, nodes == 1);
     }
 
