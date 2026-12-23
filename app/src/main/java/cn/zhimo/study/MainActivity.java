@@ -1516,8 +1516,13 @@ public class MainActivity extends Activity {
         });
     }
 
+    interface FileSource { ImageDecoder.Source of(File f) throws IOException; }
+
+    /** 测试环境的 ImageDecoder 不认文件来源，由 TestApp 换成内存来源；正式运行不改。 */
+    static FileSource fileSource = ImageDecoder::createSource;
+
     Bitmap decode(File file, int pixels, int[] size) throws IOException {
-        return ImageDecoder.decodeBitmap(ImageDecoder.createSource(file), (dec, info, source) -> {
+        return ImageDecoder.decodeBitmap(fileSource.of(file), (dec, info, source) -> {
             int w = info.getSize().getWidth(), h = info.getSize().getHeight();
             if (size != null) {
                 size[0] = w;

@@ -1,12 +1,12 @@
 #!/bin/bash
 # 构建测试包 → 静默更新常驻的 cn.zhimo.study.qa（首次安装才弹一次）→ 跑 QA。跑完不卸载。
 set -euo pipefail
-ROOT="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 pkg=cn.zhimo.study.qa
-out="${ZHIMO_RECORD:-$ROOT/tests/平板测试记录.txt}"
+out="${ZHIMO_RECORD:-$ROOT/docs/device-test-log.txt}"
 
-[ "${ZHIMO_SKIP_BUILD:-0}" = 1 ] || QA=1 "$ROOT/build.sh"
-"$ROOT/更新枝墨.sh" --qa --now
+[ "${ZHIMO_SKIP_BUILD:-0}" = 1 ] || QA=1 "$ROOT/scripts/build.sh"
+"$ROOT/scripts/update-tablet.sh" --qa --now
 
 ADB="${ADB:-$(command -v adb || true)}"
 [ -n "$ADB" ] || { echo "没找到 adb" >&2; exit 1; }

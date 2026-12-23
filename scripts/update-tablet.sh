@@ -1,12 +1,12 @@
 #!/bin/bash
 # 把已构建的 APK 送到平板。枝墨存好笔记后放出 ready 文件，这里再经 USB 覆盖安装，平板上不用点确认。
 # 绝不卸载、不清数据、不模拟点击。
-# 用法：./更新枝墨.sh [--now] [--notes "第一条|第二条"] [--build] [--qa] [--dry-run]
+# 用法：scripts/update-tablet.sh [--now] [--notes "第一条|第二条"] [--build] [--qa] [--dry-run]
 #   默认      只送文件；枝墨在前台就提醒它弹出更新胶囊，不在前台不抢屏幕
 #   --now     送达后立即更新（先在聊天里征得同意）
 # 环境变量：ADB、ZHIMO_SERIAL、ZHIMO_APK、AAPT2、APKSIGNER
 set -euo pipefail
-ROOT="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 tools="${ZHIMO_TOOLS:-$HOME/.zhimo-build}"
 
 now=0 qa=0 build=0 dry=0 notes=""
@@ -24,7 +24,7 @@ while [ $# -gt 0 ]; do
 done
 
 pkg=cn.zhimo.study
-apk="$ROOT/枝墨笔记.apk"
+apk="$ROOT/dist/zhimo-notes-$(sed -n 's/^VERSION_NAME=//p' "$ROOT/version.properties").apk"
 if [ "$qa" = 1 ]; then pkg=cn.zhimo.study.qa; apk="$HOME/.zhimo-build/test.apk"; fi
 apk="${ZHIMO_APK:-$apk}"
 activity="$pkg/cn.zhimo.study.MainActivity"
@@ -43,7 +43,7 @@ die() { notify "$*" >&2; exit 1; }
 
 if [ "$dry" = 1 ]; then
   say "【演练】不连接平板，不做任何改动"
-  [ "$build" = 1 ] && say "1. 构建：QA=$qa ./build.sh"
+  [ "$build" = 1 ] && say "1. 构建：QA=$qa scripts/build.sh"
   say "2. 校验 $apk 的签名、包名（${pkg}）和版本号"
   say "3. 确认平板已连接，版本不低于平板现有版本，签名与已装的一致"
   say "4. 测试包或平板版本 <13：直接 adb install -r（从没装过才会弹一次「继续安装」）"
@@ -54,7 +54,7 @@ if [ "$dry" = 1 ]; then
   exit 0
 fi
 
-if [ "$build" = 1 ]; then QA="$qa" "$ROOT/build.sh"; fi
+if [ "$build" = 1 ]; then QA="$qa" "$ROOT/scripts/build.sh"; fi
 [ -f "$apk" ] || die "找不到 ${apk}，先运行构建（或加 --build）"
 
 AAPT2="${AAPT2:-$tools/android-15/aapt2}"

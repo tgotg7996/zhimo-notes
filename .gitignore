@@ -1,0 +1,25 @@
+# 构建产物
+build/
+dist/
+.gradle/
+.kotlin/
+*.apk
+*.aab
+*.idsig
+
+# 本机配置与签名材料，绝不入库
+local.properties
+keystore.properties
+*.p12
+*.jks
+*.keystore
+
+# 编辑器与系统
+.idea/
+*.iml
+.DS_Store
+
+# 作者本机的旧版归档与双击小工具
+/历史版本/
+/推图到枝墨.app/
+/推送剪贴板到枝墨.sh

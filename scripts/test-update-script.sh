@@ -1,5 +1,5 @@
 #!/bin/bash
-# 用假的 adb / aapt2 / apksigner 离线自测 更新枝墨.sh 和 真机测试.sh，不碰任何设备。各用例并行。
+# 用假的 adb / aapt2 / apksigner 离线自测 update-tablet.sh 和 device-test.sh，不碰任何设备。各用例并行。
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TOP="$(mktemp -d "/tmp/zhimo 脚本测试.XXXXXX")"
@@ -76,7 +76,7 @@ unset ZHIMO_SERIAL
 # 用例内的小工具；每个用例有自己的 FAKE 目录
 tablet() { echo "$1 $2 0.x ${3:-KEY}" > "$FAKE/installed"; echo "2026-01-01 08:00:00" > "$FAKE/first"; echo "2026-01-01 08:00:00" > "$FAKE/last"; }
 package() { echo "${3:-cn.zhimo.study} $1 0.6.1 ${2:-KEY}" > "$ZHIMO_APK"; }
-run() { out="$("$ROOT/更新枝墨.sh" "$@" 2>&1)"; rc=$?; echo "$out"; }
+run() { out="$("$ROOT/scripts/update-tablet.sh" "$@" 2>&1)"; rc=$?; echo "$out"; }
 want() { [ "$rc" = "$1" ] || { echo "退出码 ${rc}，应为 $1"; exit 1; }; }
 has() { case "$out" in *"$1"*) ;; *) echo "输出里缺：$1"; exit 1 ;; esac; }
 called() { grep -q -- "$1" "$FAKE/calls" || { echo "没有执行：$1"; exit 1; }; }
@@ -136,11 +136,11 @@ USB失败改自己装() {
 演练() { package 12; run --dry-run --now; want 0; has "演练"; [ ! -f "$FAKE/calls" ] || { echo "演练不该调用 adb"; exit 1; }; }
 真机测试通过() {
   tablet cn.zhimo.study.qa 11; package 11 KEY cn.zhimo.study.qa; export ZHIMO_RECORD="$FAKE/记录.txt"
-  out="$("$ROOT/真机测试.sh" 2>&1)"; rc=$?; echo "$out"; want 0; has "通过 2 项"; called "am instrument"; never uninstall
+  out="$("$ROOT/scripts/device-test.sh" 2>&1)"; rc=$?; echo "$out"; want 0; has "通过 2 项"; called "am instrument"; never uninstall
 }
 真机测试失败() {
   tablet cn.zhimo.study.qa 11; package 11 KEY cn.zhimo.study.qa; export ZHIMO_RECORD="$FAKE/记录.txt"; touch "$FAKE/qafail"
-  out="$("$ROOT/真机测试.sh" 2>&1)"; rc=$?; echo "$out"; want 1; has "没有通过"
+  out="$("$ROOT/scripts/device-test.sh" 2>&1)"; rc=$?; echo "$out"; want 1; has "没有通过"
 }
 
 cases="首次回退安装 旧版直接覆盖 旧版要先同意 静默更新 没存好不装 USB失败改自己装 枝墨自己装 说明转义 普通模式前台 普通模式后台不抢屏 前台是测试包不算 平板没连 版本过低 版本相同 签名不符 旧版签名不符 签名校验失败 枝墨拒收 首装时间变了 测试包同版本 演练 真机测试通过 真机测试失败"
