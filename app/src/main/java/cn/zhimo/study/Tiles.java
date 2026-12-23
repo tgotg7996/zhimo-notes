@@ -54,7 +54,7 @@ final class Tiles {
     /** 底图在屏幕四周各多铺几个屏幕。 */
     private static final double UNDER_REACH = 1;
     /** 备用位图最多留几张；停手几秒后缩到 IDLE_POOL。 */
-    private static final int POOL = 24, IDLE_POOL = 4, IDLE_MS = 3000;
+    private static final int POOL = 8, IDLE_POOL = 4, IDLE_MS = 3000;
 
     private static final class Tile {
         final int x, y;
@@ -138,8 +138,8 @@ final class Tiles {
                 Canvas c = new Canvas(b);
                 scenes.get().paint(c, shot, tile.left(), tile.top(), SIDE, SIDE);
                 c.setBitmap(null);
-                // 提前传给显卡，免得几十块一起换上时挤在同一帧；底图多半用不上，不占显存
-                if (!here && rank < 2) b.prepareToDraw();
+                // 提前传给显卡，免得几十块一起换上时挤在同一帧；四周备用的和底图多半用不上，不占显存
+                if (!here && rank == 0) b.prepareToDraw();
                 out = b;
                 painted.incrementAndGet();
             } catch (RuntimeException | OutOfMemoryError e) {
@@ -645,9 +645,12 @@ final class Tiles {
         free(b);
     }
 
-    /** 释放一张位图有时要几毫秒，几十张一起放会卡住主线程，所以交给后台。 */
+    /**
+     * 释放一张位图有时要几毫秒，几十张一起放会卡住主线程，所以交给后台。
+     * 排在所有活前面：拖到新的一批画完再放，显存峰值会翻倍。
+     */
     private void free(Bitmap b) {
-        crew.execute(new Work(3, orders++) { @Override public void run() { b.recycle(); } });
+        crew.execute(new Work(-1, orders++) { @Override public void run() { b.recycle(); } });
     }
 
     /** 换下来的全部释放，备用位图只留 n 张。 */
