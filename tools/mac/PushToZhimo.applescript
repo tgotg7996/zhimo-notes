@@ -1,6 +1,7 @@
+-- 编译成 .app 后放在仓库根目录：双击推剪贴板，拖图片上去推图片
 on run
 	set appPosix to POSIX path of (path to me)
-	set scriptPath to (do shell script "dirname " & quoted form of appPosix) & "/推送剪贴板到枝墨.sh"
+	set scriptPath to (do shell script "dirname " & quoted form of appPosix) & "/scripts/push-clipboard.sh"
 	try
 		do shell script quoted form of scriptPath
 	on error errMsg
@@ -10,7 +11,7 @@ end run
 
 on open droppedItems
 	set appPosix to POSIX path of (path to me)
-	set scriptPath to (do shell script "dirname " & quoted form of appPosix) & "/推送剪贴板到枝墨.sh"
+	set scriptPath to (do shell script "dirname " & quoted form of appPosix) & "/scripts/push-clipboard.sh"
 	set args to ""
 	repeat with f in droppedItems
 		set args to args & " " & quoted form of (POSIX path of f)

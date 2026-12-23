@@ -14,6 +14,7 @@
 | 粘贴、拖入、分享、收件箱导入 | `Imports.java`、`ClipPaste.java` | 外部输入要限制大小、校验文件名 |
 | 长按菜单、节点增删移动 | `NodeMenus.java` | 结构修改走画布的 `edit(forward, backward, ref)`，否则撤销不了 |
 | 取色器 | `ColorPicker.java` | |
+| 通用输入框、确认框、帮助文字 | `Dialogs.java` | 改了交互要同步 `help()` 和 `docs/USER_GUIDE.md` |
 | 手势、工具、框选、选区变换、拖节点 | `BoardView.java` | 手掌误触和取消要能完整回退 |
 | 新笔迹归属哪个节点 | `Ownership.java` | 一段连续书写只有一个归属，书写中不重排 |
 | 撤销/重做 | `History.java` | 只在当前打开的会话里有效 |
@@ -33,7 +34,6 @@
 | 手写笔实体键 | `PenKeys.java`、`PenPanel.java` | 不要吃掉普通键盘的按键 |
 | 粗细/压感面板、框选浮条 | `BrushPanel.java`、`SelectionBar.java` | |
 | 应用内更新 | `Updater.java`、`scripts/update-tablet.sh` | 两边的 `ready`/`taken` 文件约定要一起改 |
-| 帮助文字 | 源码里搜 `help()` | 改了交互要同步帮助和 `docs/USER_GUIDE.md` |
 
 ## 必须遵守的不变量
 
@@ -41,7 +41,7 @@
 2. 抬笔前后像素一致。书写中与落定后用同一套 CPU 画法（`Wet` 和 `Tiles`），不要让显卡直接画实时笔迹。
 3. `Item` 放上画布后不再修改几何和内容。编辑一律 `copy()` 出新对象再换上，后台线程因此可以安全读。
 4. 后台画图只读 `Scene.Shot` 里的内容（`Plate`、`Slot` 列表、位图），不读 `Doc`。
-5. 主线程在平移缩放途中不做整屏绘制（只有换文档、排版变化、开始写/擦、停下时画面铺不满才同步画），不在主线程释放大量位图。
+5. 主线程在平移缩放途中不做整屏绘制（只有换文档、镜头跳转、开始写/擦、停下时画面铺不满才同步画），不在主线程释放大量位图。
 6. 书写、擦除、撤销只补画碰到的区域（`Tiles.damage`），不要随手让整屏失效。
 7. 笔影必须从落点一直连到笔杆。
 8. `.zm` 的 `MAGIC`、`VERSION` 不得改。
@@ -58,7 +58,7 @@
 ```bash
 scripts/build.sh                      # 不经 Gradle 出签名包到 dist/，约 5 秒
 QA=1 scripts/build.sh                 # 测试包 cn.zhimo.study.qa → ~/.zhimo-build/test.apk
-scripts/test.sh                       # 全部 Lab* 离线测试；JOBS=2 时约 2 分钟
+scripts/test.sh                       # 全部 Lab* 离线测试；默认 6 个并行，约 45 秒
 scripts/test.sh LabWet LabSteady      # 只跑指定类，单个类约半分钟
 ./gradlew assembleDebug               # Gradle 构建
 ./gradlew testDebugUnitTest --tests cn.zhimo.study.LabWet
