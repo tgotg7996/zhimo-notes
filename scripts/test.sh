@@ -2,7 +2,7 @@
 # 不碰平板，在电脑上用 Robolectric（真实 Android 框架 + Skia）跑测试。
 # 用法：scripts/test.sh                    并行跑全部 Lab* 测试类
 #       scripts/test.sh LabQA LabShelf     只跑指定的类
-# 只编译一次，各类在独立进程里并行（JOBS 控制同时几个，默认 4；最慢的 LabQA 排第一个）。
+# 只编译一次，各类在独立进程里并行（JOBS 控制同时几个，默认 6；慢的几类先跑）。
 # 环境变量：SRC 换成另一份 java 源码目录（新旧对比用）；OUT 指定图片输出目录（测试里用 System.getProperty("out") 取得）。
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
@@ -28,14 +28,16 @@ one() {
   local tmp="$W/tmp-$1" opens=() m heap=1500m; mkdir -p "$tmp"
   [ "$1" != LabQA ] || heap=3g
   for m in lang util io net nio lang.reflect; do opens+=(--add-opens "java.base/java.$m=ALL-UNNAMED"); done
-  if "$JAVA_HOME/bin/java" "-Xmx$heap" "-Dout=$OUT" "-Djava.io.tmpdir=$tmp" -Drobolectric.offline=true "-Drobolectric.dependency.dir=$T/lab/sdk" -Drobolectric.logging=stderr \
+  if "$JAVA_HOME/bin/java" "-Xmx$heap" -XX:TieredStopAtLevel=1 -XX:+UseSerialGC -Xshare:auto "-Dout=$OUT" "-Djava.io.tmpdir=$tmp" -Drobolectric.offline=true "-Drobolectric.dependency.dir=$T/lab/sdk" -Drobolectric.logging=stderr \
     "${opens[@]}" --add-opens java.base/jdk.internal.access=ALL-UNNAMED \
     -cp "$W/t:$W/cls:$CP:$JAR" org.junit.runner.JUnitCore "cn.zhimo.study.$1" > "$W/log/$1" 2>&1; then r=通过; else r=失败; touch "$W/failed"; fi
   { echo "==== $1 $r"; grep -v '^WARNING\|^[[:space:]]*at \(org.junit\|java.base\|org.robolectric\)' "$W/log/$1"; } > "$W/log/$1.txt"
   cat "$W/log/$1.txt"
 }
 export -f one
-: > "$W/order"
-for t in "$@"; do if [ "$t" = LabQA ]; then echo LabQA | cat - "$W/order" > "$W/o2" && mv "$W/o2" "$W/order"; else echo "$t" >> "$W/order"; fi; done
-xargs < "$W/order" -P "${JOBS:-4}" -I{} bash -c 'one {}'
+# 慢的先开跑，免得最后只剩它一个
+slow="LabQA LabErase LabLibFlow LabLibLookLand LabLibLookPort LabWet LabSteady"
+for t in $slow; do case " $* " in *" $t "*) echo "$t" ;; esac; done > "$W/order"
+for t in "$@"; do case " $slow " in *" $t "*) ;; *) echo "$t" ;; esac; done >> "$W/order"
+xargs < "$W/order" -P "${JOBS:-6}" -I{} bash -c 'one {}'
 [ ! -e "$W/failed" ]
