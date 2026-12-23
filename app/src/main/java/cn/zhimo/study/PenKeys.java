@@ -33,7 +33,7 @@ final class PenKeys {
     private void save(){
         SharedPreferences.Editor ed=prefs.edit();
         for(int i=0;i<COUNT;i++)ed.putInt("penKey"+i,codes[i]).putInt("penAction"+i,choice[i]);
-        ed.apply();a.status();
+        ed.apply();a.toolbar.status();
     }
     void reset(){
         for(int i=0;i<COUNT;i++){choice[i]=i;codes[i]=PRIMARY+i;}
@@ -111,16 +111,16 @@ final class PenKeys {
         if(b.busy()){a.toast("请先抬笔再使用快捷键");return;}
         int id=choice[slot];
         switch(id){
-            case 0: a.useTool(b.tool==3?a.lastPen:3);break;
-            case 1: a.useTool(b.tool==4?a.lastPen:4);break;
+            case 0: a.toolbar.useTool(b.tool==3?a.toolbar.lastPen:3);break;
+            case 1: a.toolbar.useTool(b.tool==4?a.toolbar.lastPen:4);break;
             case 2: b.undo();break;
             case 3: b.redo();break;
-            case 4: case 5: a.eraser(id==5);break;
-            case 6: a.eraser(!b.whole);break;
-            case 7: case 8: case 9: a.useTool(id-7);break;
-            case 10:a.useTool(b.tool==5?a.lastPen:5);break;
+            case 4: case 5: a.toolbar.eraser(id==5);break;
+            case 6: a.toolbar.eraser(!b.whole);break;
+            case 7: case 8: case 9: a.toolbar.useTool(id-7);break;
+            case 10:a.toolbar.useTool(b.tool==5?a.toolbar.lastPen:5);break;
             case 11:b.overview();break;
-            case 12:case 13:case 14:b.color=a.swatches[id-12];a.useTool(a.lastPen);break;
+            case 12:case 13:case 14:b.color=a.toolbar.swatches[id-12];a.toolbar.useTool(a.toolbar.lastPen);break;
             case 15:b.zoomBy(1.25f);break;
             case 16:b.zoomBy(.8f);break;
             case 17:if(b.selected.isEmpty())a.toast("请先框选笔迹或图片");else b.menu.arm();break;

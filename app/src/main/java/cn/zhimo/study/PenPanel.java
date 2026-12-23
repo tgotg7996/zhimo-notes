@@ -94,7 +94,7 @@ class PenPanel extends Dialog {
                 super.onMeasure(widthSpec, heightSpec);
             }
         };
-        scroll.setBackground(activity.round(PAPER));
+        scroll.setBackground(activity.toolbar.round(PAPER));
         scroll.setClipToOutline(true);
         root.addView(scroll, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -119,7 +119,7 @@ class PenPanel extends Dialog {
 
         feedback = text("", 14, MainActivity.INK);
         feedback.setPadding(activity.dp(12), activity.dp(10), activity.dp(12), activity.dp(10));
-        feedback.setBackground(activity.round(SOFT));
+        feedback.setBackground(activity.toolbar.round(SOFT));
         feedback.setMinLines(2);
         feedback.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         body.addView(feedback, block(12));
@@ -130,11 +130,11 @@ class PenPanel extends Dialog {
         cue.setTextColor(MainActivity.INK);
         cue.setMinHeight(activity.dp(46));
         cue.setPadding(activity.dp(12), activity.dp(4), activity.dp(12), activity.dp(4));
-        cue.setBackground(activity.round(CARD));
+        cue.setBackground(activity.toolbar.round(CARD));
         cue.setChecked(activity.board.hover.enabled);
         cue.setOnCheckedChangeListener((view, on) -> {
             activity.board.hover.toggle(on);
-            activity.saveBrushPrefs();
+            activity.toolbar.saveBrushPrefs();
         });
         body.addView(cue, block(10));
         body.addView(buildDepth(), block(10));
@@ -176,7 +176,7 @@ class PenPanel extends Dialog {
                 sample.y = activity.dp(14);
                 sample.depth = activity.board.hover.depth;
                 // 跟随当前的笔；正在用橡皮等工具时显示最近用过的笔
-                int pen = activity.board.tool <= HoverCue.MARKER ? activity.board.tool : activity.lastPen;
+                int pen = activity.board.tool <= HoverCue.MARKER ? activity.board.tool : activity.toolbar.lastPen;
                 sample.shown = pen;
                 sample.draw(c, pen, activity.board.color, 0, false);
             }
@@ -184,7 +184,7 @@ class PenPanel extends Dialog {
         LinearLayout row = new LinearLayout(activity);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(activity.dp(12), activity.dp(6), activity.dp(4), activity.dp(6));
-        row.setBackground(activity.round(CARD));
+        row.setBackground(activity.toolbar.round(CARD));
         LinearLayout left = new LinearLayout(activity);
         left.setOrientation(LinearLayout.VERTICAL);
         final TextView label = text("", 15, MainActivity.INK);
@@ -206,7 +206,7 @@ class PenPanel extends Dialog {
             public void onStartTrackingTouch(SeekBar s) { }
 
             @Override
-            public void onStopTrackingTouch(SeekBar s) { activity.saveBrushPrefs(); }
+            public void onStopTrackingTouch(SeekBar s) { activity.toolbar.saveBrushPrefs(); }
         });
         left.addView(label);
         left.addView(bar, new LinearLayout.LayoutParams(-1, activity.dp(40)));
@@ -220,7 +220,7 @@ class PenPanel extends Dialog {
         card.setOrientation(LinearLayout.VERTICAL);
         int padding = activity.dp(12);
         card.setPadding(padding, padding, padding, padding);
-        card.setBackground(activity.round(CARD));
+        card.setBackground(activity.toolbar.round(CARD));
 
         names[slot] = text("", 15, MainActivity.INK);
         card.addView(names[slot], block(0));
@@ -233,7 +233,7 @@ class PenPanel extends Dialog {
             keys.learn = -1;
             keys.feedback = HINT;
             refresh();
-            activity.choose("按键 " + (slot + 1) + " 的动作", keys.actions, index -> {
+            activity.dialogs.choose("按键 " + (slot + 1) + " 的动作", keys.actions, index -> {
                 keys.setAction(slot, index);
                 keys.feedback = "按键 " + (slot + 1) + " 的动作已更新。";
                 refresh();
@@ -276,7 +276,7 @@ class PenPanel extends Dialog {
         view.setMinHeight(activity.dp(46));
         view.setPadding(activity.dp(12), activity.dp(8), activity.dp(12), activity.dp(8));
         view.setBackground(new RippleDrawable(
-                ColorStateList.valueOf(0x333B6EA8), activity.round(background), null));
+                ColorStateList.valueOf(0x333B6EA8), activity.toolbar.round(background), null));
         view.setClickable(true);
         view.setFocusable(true);
         return view;

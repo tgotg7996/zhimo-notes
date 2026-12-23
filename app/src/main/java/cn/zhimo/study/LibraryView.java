@@ -197,7 +197,7 @@ final class LibraryView extends FrameLayout {
         animate().alpha(0).setDuration(180).withEndAction(() -> {
             if (!open) setVisibility(GONE);
         });
-        a.status();
+        a.toolbar.status();
     }
 
     private void hideKeys() {
@@ -906,7 +906,7 @@ final class LibraryView extends FrameLayout {
         Pop.name(a, "重命名", old, "确定", s -> {
             if (!a.isBlank() && id.equals(a.board.doc.id)) {
                 a.board.doc.name = s;
-                a.status();
+                a.toolbar.status();
                 a.save();
                 refresh();
             } else work(() -> {
@@ -1296,8 +1296,8 @@ final class LibraryView extends FrameLayout {
 
     private Bitmap cover(String id) {
         Bitmap ready = covers.get(id);
-        if (ready != null || coverless.contains(id) || a.decoder.isShutdown() || !decoding.add(id)) return ready;
-        a.decoder.execute(() -> {
+        if (ready != null || coverless.contains(id) || a.pictures.decoder.isShutdown() || !decoding.add(id)) return ready;
+        a.pictures.decoder.execute(() -> {
             File f = thumb(id);
             Bitmap b = f.isFile() ? BitmapFactory.decodeFile(f.getPath()) : null;
             a.ui.post(() -> {

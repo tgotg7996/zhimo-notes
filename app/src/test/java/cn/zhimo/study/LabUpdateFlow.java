@@ -28,7 +28,7 @@ public class LabUpdateFlow {
         assertEquals(Updater.HIDDEN, k.u.state);
         // 电脑再提醒一次就重新出现，意图用完即清
         Intent in = new Intent(Updater.ACTION_UPDATE);
-        k.a.handleShareIntent(in); k.settle();
+        k.a.imports.handleShareIntent(in); k.settle();
         assertEquals(Updater.READY, k.u.state); assertEquals(Intent.ACTION_MAIN, in.getAction());
     }
 
@@ -133,7 +133,7 @@ public class LabUpdateFlow {
     @Test public void nowWaitsForIdle() {
         // 有弹窗（窗口没焦点）时不动手
         k.ctl.windowFocusChanged(false);
-        k.a.handleShareIntent(new Intent(Updater.ACTION_UPDATE).putExtra("now", true)); k.settle();
+        k.a.imports.handleShareIntent(new Intent(Updater.ACTION_UPDATE).putExtra("now", true)); k.settle();
         shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(5));
         assertEquals(Updater.READY, k.u.state);
         k.ctl.windowFocusChanged(true);
@@ -144,7 +144,7 @@ public class LabUpdateFlow {
 
     @Test public void historyRelaunchIsNotConsent() {
         Intent in = new Intent(Updater.ACTION_UPDATE).putExtra("now", true).addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY);
-        k.a.handleShareIntent(in); k.settle();
+        k.a.imports.handleShareIntent(in); k.settle();
         shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(5));
         assertEquals(Updater.READY, k.u.state);
     }

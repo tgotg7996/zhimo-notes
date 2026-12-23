@@ -100,7 +100,7 @@ public class LabLibFlow {
         a.penKeys.run(0);
 
         // 占位状态下分享进来：先记着
-        a.handleShareIntent(new android.content.Intent(android.content.Intent.ACTION_SEND)
+        a.imports.handleShareIntent(new android.content.Intent(android.content.Intent.ACTION_SEND)
                 .setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, "稍后插入"));
         Assert.assertTrue(a.board.doc.items.isEmpty());
 
