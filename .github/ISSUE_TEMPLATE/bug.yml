@@ -1,0 +1,42 @@
+name: 问题反馈
+description: 闪退、笔迹异常、数据丢失等
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: 请不要上传含个人信息的笔记或截图。安全漏洞请按 SECURITY.md 私下报告。
+  - type: textarea
+    id: what
+    attributes:
+      label: 发生了什么
+      description: 实际看到的现象，以及你原本期望的结果。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 打开……
+        2. 用钢笔……
+        3. 看到……
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 应用版本
+      placeholder: 例如 0.6.5
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: 设备与系统
+      placeholder: 平板型号、Android 版本、手写笔型号
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: 截图、录屏或日志

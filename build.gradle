@@ -1,0 +1,4 @@
+plugins {
+    // 升级时对照 AGP 与 Gradle 的兼容表，Gradle 版本在 gradle/wrapper/gradle-wrapper.properties
+    id 'com.android.application' version '9.5.3' apply false
+}

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 只覆盖 debug 变体的应用名，方便和正式版区分 -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <application android:label="枝墨调试版" tools:replace="android:label"/>
+</manifest>
