@@ -588,6 +588,20 @@ class BoardView extends View {
         return null;
     }
 
+    /** 文件界面用的封面：当前画面居中裁成 4:3，缩到 640 宽。 */
+    Bitmap cover() {
+        if (doc == null || cache == null || doc.zoom <= 0 || busy()) return null;
+        if (dirty || cacheX != doc.cx || cacheY != doc.cy || cacheScale != scale()) render();
+        int w = cache.getWidth(), h = cache.getHeight();
+        int cw = Math.max(4, Math.min(w, h * 4 / 3)), ch = Math.max(3, cw * 3 / 4);
+        Bitmap piece = Bitmap.createBitmap(cache, (w - cw) / 2, Math.max(0, (h - ch) / 2), cw, Math.min(h, ch));
+        // 逐次减半，细笔迹缩小后不至于断掉
+        while (piece.getWidth() >= 1280)
+            piece = Bitmap.createScaledBitmap(piece, piece.getWidth() / 2, piece.getHeight() / 2, true);
+        Bitmap out = Bitmap.createScaledBitmap(piece, 640, 480, true);
+        return out == cache ? cache.copy(Bitmap.Config.ARGB_8888, false) : out;
+    }
+
     void imageReady() {dirty=true;postInvalidateOnAnimation();}
     @Override protected void onDraw(Canvas c) {
         c.drawColor(BG);

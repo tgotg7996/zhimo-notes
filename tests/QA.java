@@ -563,9 +563,11 @@ public class QA extends Instrumentation {
           fade(w,3,60);check(w.shade>0f&&w.shade<1f&&w.shown==3,"eraser cue starts at once and fades in");
           fade(w,3,300);fade(w,4,60);check(w.shown==3&&w.shade<1f&&w.shade>0f,"tool switch fades the old cue first");
           fade(w,4,400);check(w.shown==4&&w.shade==1f,"tool switch fades the new cue in");
-          // H13 整体调淡：贴屏峰值约 80/255，低对比度；最高处仍可辨
+          // H13 0.6.0 应用户要求整体加深 1.4 倍：贴屏峰值约 110/255，仍低对比度；最高处可辨
           float deep=aim(v,0,.6f,.98f,0f)[3],high=aim(v,0,.6f,.98f,.6f)[3];
-          check(deep>60&&deep<100&&high>15&&high<40,"softer shade keeps a clear height gradient "+high);
+          check(deep>85&&deep<135&&high>22&&high<52,"deeper shade keeps a clear height gradient "+deep+" "+high);
+          cueDepth=.5f;float lightest=aim(v,0,.6f,.98f,0f)[3];cueDepth=2f;float darkest=aim(v,0,.6f,.98f,0f)[3];cueDepth=1f;
+          check(lightest<deep*.65f&&lightest>20&&darkest>deep*1.5f&&darkest<=255,"shade depth slider lightens and darkens "+lightest+" "+darkest);
           // H14 倾角透视：立笔到斜握，影长随 sin(倾角) 连续伸展；影尖始终锁定落点
           float[] len=new float[8];boolean grow=true,locked=true;
           for(int i=0;i<8;i++){float[] at=aim(v,0,(float)Math.toRadians(new int[]{0,5,10,20,30,42,55,65}[i]),.98f,.05f);len[i]=at[5];grow&=i==0||len[i]>len[i-1]*1.08f;locked&=at[0]<.03f&&at[1]<1.6f&&at[2]<1.3f;}
@@ -699,8 +701,9 @@ public class QA extends Instrumentation {
     void frames(HoverCue h,int tool,int ms){fade(h,tool,ms);}
     void near(HoverCue h,int action){MotionEvent e=cue(action,100,100,.6f,-.7f,.2f,SystemClock.uptimeMillis());h.event(e,0);e.recycle();}
     /** 画一帧影子并量像素，长度单位 dp：{落点背向笔身一侧的最大暗度 0~1，可见影尖沿轴偏差，侧向偏差，落点附近暗度 0~255，影尖处宽度}。 */
+    float cueDepth=1f;
     float[] aim(BoardView v,int tool,float tilt,float azimuth,float distance){
-      float den=2.5f;int S=400;HoverCue h=new HoverCue(v,den);h.pose(tilt,azimuth,distance,1000);h.pose(tilt,azimuth,distance,1000);
+      float den=2.5f;int S=400;HoverCue h=new HoverCue(v,den);h.depth=cueDepth;h.pose(tilt,azimuth,distance,1000);h.pose(tilt,azimuth,distance,1000);
       h.x=h.y=S/2f;h.inside=true;h.shade=1;h.shown=tool;Bitmap m=Bitmap.createBitmap(S,S,Bitmap.Config.ARGB_8888);m.eraseColor(Color.WHITE);h.draw(new Canvas(m),tool,Color.BLACK,0,false);
       int[] p=new int[S*S];m.getPixels(p,0,S,0,0,S,S);float ahead=0,first=1e9f,side=0,dark=0,peak=0,wide=0,len=0,local=0;
       for(int pass=0;pass<2;pass++)for(int i=0;i<p.length;i++){

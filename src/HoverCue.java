@@ -35,13 +35,15 @@ final class HoverCue {
     /** 落点对焦：模糊从影尖的 0 起，沿纸面平滑长到应有的大小，只让最前端看得清。影子越短，对焦范围越小。 */
     private static final float FOCUS = 6f;
     /** 不透明度：BODY 笔杆，TIP 落点额外加深的量，沿影子平滑衰减。整体想再淡或再深，等比改这两个数。 */
-    private static final float BODY = .15f, TIP = .21f;
+    private static final float BODY = .21f, TIP = .294f;
     /** 贴图：沿笔身 COLS 列（靠近落点更密），横向 ROWS 行；画在 MESH_X × MESH_Y 的扇形网格上。 */
     private static final int COLS = 128, ROWS = 48, MESH_X = 32, MESH_Y = 8;
     /** 不上报倾角时的默认持笔姿势：笔尾朝右下 42°。 */
     private static final float IDLE_X = .60f * .743f, IDLE_Y = .60f * .669f;
 
     boolean enabled = true;
+    /** 用户在「笔按键」面板里调的深浅倍数，1 为默认。 */
+    float depth = 1f;
     float x, y;
     /** 笔身在屏幕上的投影向量：方向指向笔尾，长度为 sin(倾角)。滤波直接作用于向量，没有 ±π 跳变。 */
     float tailX = IDLE_X, tailY = IDLE_Y;
@@ -214,7 +216,7 @@ final class HoverCue {
         int k = kind > ERASER ? PEN : kind;
         float lean = Math.min(1f, (float) Math.hypot(tailX, tailY));
         bake(k, height, lean, color);
-        sprite.setAlpha(Math.round(alpha() * 255f * softTop));
+        sprite.setAlpha(Math.min(255, Math.round(alpha() * 255f * softTop * depth)));
         c.save();
         // 原点就是影尖，缩放和旋转都不会移动它
         c.translate(x, y);

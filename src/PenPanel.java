@@ -2,6 +2,7 @@ package cn.zhimo.study;
 
 import android.app.Dialog;
 import android.content.res.ColorStateList;
+import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
@@ -16,6 +17,7 @@ import android.view.Window;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.Switch;
 import android.widget.TextView;
 
@@ -135,6 +137,7 @@ class PenPanel extends Dialog {
             activity.saveBrushPrefs();
         });
         body.addView(cue, block(10));
+        body.addView(buildDepth(), block(10));
 
         LinearLayout bottom = new LinearLayout(activity);
         bottom.setOrientation(LinearLayout.HORIZONTAL);
@@ -158,6 +161,55 @@ class PenPanel extends Dialog {
 
         body.addView(bottom, block(14));
         return root;
+    }
+
+    /** 笔影深浅：左边滑条，右边按当前深浅画一支斜握的笔影。 */
+    private View buildDepth() {
+        final HoverCue sample = new HoverCue(activity.board, activity.getResources().getDisplayMetrics().density);
+        for (int i = 0; i < 40; i++) sample.pose(.85f, -1.2f, .05f, 20);
+        sample.inside = true;
+        sample.shade = 1f;
+        final View preview = new View(activity) {
+            @Override
+            protected void onDraw(Canvas c) {
+                sample.x = activity.dp(14);
+                sample.y = activity.dp(14);
+                sample.depth = activity.board.hover.depth;
+                sample.draw(c, HoverCue.PEN, activity.board.color, 0, false);
+            }
+        };
+        LinearLayout row = new LinearLayout(activity);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(activity.dp(12), activity.dp(6), activity.dp(4), activity.dp(6));
+        row.setBackground(activity.round(CARD));
+        LinearLayout left = new LinearLayout(activity);
+        left.setOrientation(LinearLayout.VERTICAL);
+        final TextView label = text("", 15, MainActivity.INK);
+        SeekBar bar = new SeekBar(activity);
+        bar.setMax(30);
+        bar.setProgress(Math.round((activity.board.hover.depth - .5f) * 20));
+        bar.setContentDescription("笔影深浅");
+        label.setText("笔影深浅 " + Math.round(activity.board.hover.depth * 100) + "%");
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar s, int p, boolean user) {
+                if (!user) return;
+                activity.board.hover.depth = .5f + p / 20f;
+                label.setText("笔影深浅 " + Math.round(activity.board.hover.depth * 100) + "%");
+                preview.invalidate();
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar s) { }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar s) { activity.saveBrushPrefs(); }
+        });
+        left.addView(label);
+        left.addView(bar, new LinearLayout.LayoutParams(-1, activity.dp(40)));
+        row.addView(left, new LinearLayout.LayoutParams(0, -2, 1));
+        row.addView(preview, new LinearLayout.LayoutParams(activity.dp(150), activity.dp(76)));
+        return row;
     }
 
     private View buildRow(final int slot) {

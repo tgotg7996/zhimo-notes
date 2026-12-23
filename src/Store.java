@@ -170,6 +170,11 @@ class Store {
         return result;
     }
 
+    /** 笔记最后保存时间。 */
+    long modified(String id) {
+        return Math.max(file(id, "").lastModified(), file(id, ".bak").lastModified());
+    }
+
     synchronized void delete(String id) throws Exception {
         checkId(id);
         for (String suffix : new String[]{".tmp", ".bak", ""}) {

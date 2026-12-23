@@ -107,6 +107,7 @@ final class PenKeys {
     void run(int slot){
         BoardView b=a.board;
         if(b==null||b.doc==null)return;
+        if(a.library.isOpen()||Pop.top(a)!=null)return;
         if(b.busy()){a.toast("请先抬笔再使用快捷键");return;}
         int id=choice[slot];
         switch(id){

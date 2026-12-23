@@ -41,12 +41,24 @@ public class MainActivity extends Activity {
         if(!focus && penKeys!=null)penKeys.lostFocus();
     }
     @Override public void onBackPressed(){
-        if(board.adjustNodes)setAdjustMode(false);
+        Pop pop = Pop.top(this);
+        if(pop != null)pop.dismiss();
+        else if(library.isOpen()){if(!library.back())super.onBackPressed();}
+        else if(board.adjustNodes)setAdjustMode(false);
         else if(board.menu.linking)board.menu.reset();
         else if(!board.selected.isEmpty())board.clearSelection();
         else super.onBackPressed();
     }
     Store store;
+    Updater updater;
+    Shelf shelf;
+    LibraryView library;
+    FrameLayout frame;
+    LinearLayout main;
+    final Rect insets = new Rect();
+    /** 当前笔记进了回收站时垫在画布上的占位文档，永不保存。 */
+    private final Doc blank = new Doc("未打开笔记");
+    private final ArrayList<Intent> held = new ArrayList<>();
 
     static final int BLUE = 0xff1f4fd8, INK = 0xff202637;
     static final int PICK_IMAGE = 1, EXPORT = 2, RESTORE = 3, MERGE_FILE = 4;
@@ -67,6 +79,7 @@ public class MainActivity extends Activity {
 
     interface TextAction { void run(String text); }
     interface NodeAction { void run(Node node); }
+    interface DocAction { void run(Doc d); }
 
     @Override protected void onCreate(Bundle state) {
         
@@ -76,28 +89,99 @@ public class MainActivity extends Activity {
         cache = new LruCache<String, Bitmap>((int) (Runtime.getRuntime().maxMemory() / 6144)) {
             @Override protected int sizeOf(String key, Bitmap b) { return b.getByteCount() / 1024; }
         };
+        shelf = new Shelf(this);
         buildViews();
+        startUp();
+        updater = new Updater(this);
+        board.post(() -> handleShareIntent(getIntent()));
+    }
+
+    /** 恢复上次的笔记；它进了回收站或一个笔记都没有时停在文件界面。 */
+    private void startUp() {
+        SharedPreferences prefs = getPreferences(MODE_PRIVATE);
+        String last = prefs.getString("last", null);
+        LinkedHashMap<String, String> notes = store.list();
+        Shelf.Index index = shelf.read();
         Doc d = null;
-        String last = getPreferences(MODE_PRIVATE).getString("last", null);
-        try {
-            if (last != null && store.list().containsKey(last)) d = store.load(last);
-        } catch (Exception e) { toast("上次的笔记无法读取"); }
-        if (d == null) {
-            try {
-                for (String id : store.list().keySet()) {
-                    try { d = store.load(id); break; } catch (Exception ignored) { }
-                }
-                if (d == null) {
-                    d = store.course();
-                    
-                }
-            } catch (Exception e) {
-                toast("课程导图加载失败：" + e.getMessage());
-                d = new Doc("空白笔记");
+        boolean fallback = true;
+        if (last != null) {
+            if (index.hidden(last)) fallback = false;
+            else try { d = store.load(last); }
+            catch (Exception e) {
+                // 文件还在却读不出来才换一个打开；文件没了就停在文件界面
+                if (store.modified(last) > 0) toast("上次的笔记无法读取");
+                else fallback = false;
             }
         }
-        openDoc(d, false);
-        board.post(() -> handleShareIntent(getIntent()));
+        if (d == null && fallback) {
+            for (String id : notes.keySet()) {
+                if (index.hidden(id)) continue;
+                try { d = store.load(id); break; } catch (Exception ignored) { }
+            }
+            if (d == null && notes.isEmpty() && !prefs.getBoolean("courseMade", false)) {
+                try { d = store.course(); }
+                catch (Exception e) { toast("课程导图加载失败：" + e.getMessage()); }
+            }
+        }
+        if (d != null || !notes.isEmpty()) prefs.edit().putBoolean("courseMade", true).apply();
+        if (d != null) openDoc(d, false);
+        else {
+            blankOut();
+            library.show("", false);
+        }
+    }
+
+    boolean isBlank() { return board.doc == blank; }
+
+    /** 画布换成占位文档。 */
+    void blankOut() {
+        ui.removeCallbacks(saveTask);
+        board.pinned = null;
+        board.open(blank);
+        status();
+    }
+
+    void showLibrary() {
+        if (board.busy()) return;
+        capture();
+        save();
+        library.show(shelf.read().folderOf(board.doc.id), true);
+    }
+
+    /** 记下离开时画布的样子，当作封面。 */
+    void capture() {
+        if (board == null || board.doc == null || isBlank()) return;
+        board.settleNow();
+        Bitmap picture = board.cover();
+        if (picture != null) library.saveCover(board.doc.id, picture);
+    }
+
+    private void titleMenu() {
+        if (isBlank() || board.busy()) return;
+        String id = board.doc.id;
+        Pop.menu(this, title,
+                new Pop.Row(Art.PEN, "重命名", () -> library.renameNote(id, board.doc.name)),
+                new Pop.Row(Art.MOVE, "移动到", () -> {
+                    save();
+                    library.movePanel(Collections.emptyList(), Collections.singletonList(id));
+                }),
+                new Pop.Row(Art.EXPORT, "导出备份", () -> library.export(id, board.doc.name)),
+                new Pop.Row(Art.MERGE, "并排合并其他笔记", () -> {
+                    capture();
+                    save();
+                    library.pick(shelf.read().folderOf(id), d -> board.merge(d));
+                }),
+                new Pop.Row(Art.ARCHIVE, "并排合并备份文件", () -> pickFile(MERGE_FILE, "*/*")));
+    }
+
+    void restoreInto(String folder) {
+        getPreferences(MODE_PRIVATE).edit().putString("restoreInto", folder).apply();
+        pickFile(RESTORE, "*/*");
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        updater.check(false);
     }
 
     @Override protected void onNewIntent(Intent intent) {
@@ -124,6 +208,7 @@ public class MainActivity extends Activity {
         board.eraserSize=prefs.getFloat("eraserSize",board.eraserSize);
         board.maps.autoSpace=prefs.getBoolean("autoSpace",true);
         board.hover.enabled=prefs.getBoolean("hoverCue",true);
+        board.hover.depth=prefs.getFloat("hoverDepth",1f);
 
         LinearLayout top = bar(root);
         ImageView logo = new ImageView(this);
@@ -137,9 +222,15 @@ public class MainActivity extends Activity {
         title.setSingleLine();
         title.setEllipsize(TextUtils.TruncateAt.END);
         title.setMaxWidth(dp(200));
-        title.setPadding(dp(8), 0, dp(12), 0);
-        top.addView(title);
-        chip(top, "文件", () -> fileMenu());
+        title.setPadding(dp(8), 0, dp(8), 0);
+        title.setGravity(Gravity.CENTER_VERTICAL);
+        title.setCompoundDrawablesWithIntrinsicBounds(null, null, new Art.Icon(Art.DOWN, BLUE, dp(16)), null);
+        title.setCompoundDrawablePadding(dp(2));
+        title.setBackground(Pop.press(this, 0, 10));
+        title.setContentDescription("当前笔记菜单");
+        title.setOnClickListener(v -> titleMenu());
+        top.addView(title, new LinearLayout.LayoutParams(-2, dp(40)));
+        chip(top, "文件", () -> showLibrary());
         chip(top, "搜索", () -> pickNode("搜索讲次或知识点", true, null, n -> reveal(n)));
         divider(top);
         chip(top, "新增根节点", () -> addNode(null, board.doc.roots.size()));
@@ -247,16 +338,24 @@ public class MainActivity extends Activity {
         root.addView(adjustScroll, new LinearLayout.LayoutParams(-1, -2));
 
         root.addView(board, new LinearLayout.LayoutParams(-1, 0, 1));
-        root.setOnApplyWindowInsetsListener((v, in) -> {
-            v.setPadding(in.getSystemWindowInsetLeft(), in.getSystemWindowInsetTop(),
+        main = root;
+        frame = new FrameLayout(this);
+        frame.setBackgroundColor(Color.WHITE);
+        frame.addView(main, new FrameLayout.LayoutParams(-1, -1));
+        library = new LibraryView(this);
+        frame.addView(library, new FrameLayout.LayoutParams(-1, -1));
+        frame.setOnApplyWindowInsetsListener((v, in) -> {
+            insets.set(in.getSystemWindowInsetLeft(), in.getSystemWindowInsetTop(),
                     in.getSystemWindowInsetRight(), in.getSystemWindowInsetBottom());
+            for (int i = 0; i < frame.getChildCount(); i++)
+                frame.getChildAt(i).setPadding(insets.left, insets.top, insets.right, insets.bottom);
             return in.consumeSystemWindowInsets();
         });
         getWindow().setStatusBarColor(Color.WHITE);
         getWindow().setNavigationBarColor(Color.WHITE);
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
                 | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
-        setContentView(root);
+        setContentView(frame);
     }
 
     int dp(float v) { return Math.round(v * getResources().getDisplayMetrics().density); }
@@ -422,6 +521,7 @@ public class MainActivity extends Activity {
                 .putBoolean("whole", board.whole)
                 .putBoolean("autoSpace", board.maps.autoSpace)
                 .putBoolean("hoverCue", board.hover.enabled)
+                .putFloat("hoverDepth", board.hover.depth)
                 .apply();
     }
 
@@ -921,86 +1021,26 @@ public class MainActivity extends Activity {
                 new String[]{"绑定节点 · 拖到目标","复制","解绑","删除","取消选择"}, board.menu::action);
     }
 
-    void fileMenu() {
-        choose("文件", new String[]{"切换笔记", "新建空白笔记", "重命名当前笔记", "删除当前笔记",
-                "并排合并其他笔记", "并排合并备份文件", "导出备份", "从备份恢复", "新建课程导图副本"}, i -> {
-            if (i == 0) pickDoc("切换笔记", d -> openDoc(d, true));
-            else if (i == 1) input("新建笔记", "未命名笔记", s -> openDoc(new Doc(s), true));
-            else if (i == 2) input("重命名", board.doc.name, s -> {
-                board.doc.name = s;
-                status();
-                save();
-            });
-            else if (i == 3) confirm("删除笔记", "“" + board.doc.name
-                    + "”将永久删除，无法撤销。建议先导出备份。", () -> deleteCurrent());
-            else if (i == 4) pickDoc("合并到当前笔记右侧", d -> board.merge(d));
-            else if (i == 5) pickFile(MERGE_FILE, "*/*");
-            else if (i == 6) {
-                Intent in = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-                in.addCategory(Intent.CATEGORY_OPENABLE);
-                in.setType("application/zip");
-                in.putExtra(Intent.EXTRA_TITLE, board.doc.name.replaceAll("[\\\\/:*?\"<>|]", "_") + ".zip");
-                launch(in, EXPORT);
-            } else if (i == 7) pickFile(RESTORE, "*/*");
-            else {
-                try {
-                    Doc d = io.submit(() -> {
-                        Doc course = store.template();
-                        if (store.list().containsKey(course.id)) course.id = UUID.randomUUID().toString();
-                        return course;
-                    }).get();
-                    openDoc(d, true);
-                } catch (Exception e) { toast("课程导图加载失败"); }
-            }
-        });
-    }
-
-    void pickDoc(String heading, DocAction action) {
-        try {
-            LinkedHashMap<String, String> map = io.submit(() -> store.list()).get();
-            map.remove(board.doc.id);
-            if (map.isEmpty()) {
-                toast("没有其他笔记");
-                return;
-            }
-            ArrayList<String> ids = new ArrayList<>(map.keySet());
-            choose(heading, map.values().toArray(new String[0]), i -> {
-                try {
-                    action.run(io.submit(() -> store.load(ids.get(i))).get());
-                } catch (Exception e) { toast("笔记读取失败"); }
-            });
-        } catch (Exception e) { toast("无法读取笔记列表"); }
-    }
-
-    interface DocAction { void run(Doc d); }
-
-    void deleteCurrent() {
-        ui.removeCallbacks(saveTask);
-        String id = board.doc.id;
-        try {
-            Doc next = io.submit(() -> {
-                store.delete(id);
-                for (String other : store.list().keySet()) {
-                    if (other.equals(id)) continue;
-                    try { return store.load(other); } catch (Exception ignored) { }
-                }
-                return new Doc("空白笔记");
-            }).get();
-            openDoc(next, false);
-        } catch (Exception e) { toast("删除失败"); }
-    }
-
     void openDoc(Doc d, boolean saveCurrent) {
         if (saveCurrent) {
             board.settleNow();
+            if (!library.isOpen()) capture();
             save();
         }
         ui.removeCallbacks(saveTask);
         board.pinned = null;
+        Shelf.purged.remove(d.id);
         board.open(d);
         getPreferences(MODE_PRIVATE).edit().putString("last", d.id).apply();
         status();
         changed();
+        if (!held.isEmpty()) {
+            ArrayList<Intent> waiting = new ArrayList<>(held);
+            held.clear();
+            board.post(() -> {
+                for (Intent in : waiting) handleShareIntent(in);
+            });
+        }
     }
 
     void changed() {
@@ -1010,11 +1050,12 @@ public class MainActivity extends Activity {
 
     Future<?> save() {
         ui.removeCallbacks(saveTask);
-        if (board == null || board.doc == null || io.isShutdown()) return null;
+        if (board == null || board.doc == null || isBlank() || io.isShutdown()) return null;
         Doc copy = Store.snapshot(board.doc);
         return io.submit(() -> {
             try {
-                store.save(copy);
+                // 彻底删除过的笔记不能被迟到的自动保存写回来
+                if (!Shelf.purged.contains(copy.id)) store.save(copy);
             } catch (Exception e) {
                 ui.post(() -> toast("保存失败，请检查存储空间"));
             }
@@ -1027,6 +1068,7 @@ public class MainActivity extends Activity {
     }
     @Override protected void onStop() {
         if (board != null) board.settleNow();
+        if (library != null && !library.isOpen()) capture();
         Future<?> task = save();
         if (task != null) {
             try { task.get(4, TimeUnit.SECONDS); } catch (Exception ignored) { }
@@ -1036,6 +1078,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         ui.removeCallbacks(saveTask);
+        if (updater != null) updater.destroy();
         io.shutdown();
         decoder.shutdown();
         super.onDestroy();
@@ -1064,27 +1107,40 @@ public class MainActivity extends Activity {
             else importImage(uri);
         }
         else if (request == EXPORT) {
-            Doc copy = Store.snapshot(board.doc);
+            String id = getPreferences(MODE_PRIVATE).getString("exportId", null);
+            if (id == null) return;
+            Doc current = !isBlank() && id.equals(board.doc.id) ? Store.snapshot(board.doc) : null;
             io.execute(() -> {
                 String message = "备份已导出";
-                try (OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
-                    store.exportDoc(copy, out);
+                try {
+                    Doc copy = current != null ? current : store.load(id);
+                    try (OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
+                        store.exportDoc(copy, out);
+                    }
                 } catch (Exception e) { message = "导出失败"; }
                 String shown = message;
                 ui.post(() -> toast(shown));
             });
         } else if (request == RESTORE || request == MERGE_FILE) {
+            if (request == MERGE_FILE && isBlank()) return;
+            String folder = getPreferences(MODE_PRIVATE).getString("restoreInto", "");
             io.execute(() -> {
                 try (InputStream in = getContentResolver().openInputStream(uri)) {
                     Doc d = store.importDoc(in);
-                    if (request == RESTORE && store.list().containsKey(d.id)) {
-                        d.id = UUID.randomUUID().toString();
-                        d.name += "（恢复）";
+                    if (request == RESTORE) {
+                        if (store.list().containsKey(d.id)) {
+                            d.id = UUID.randomUUID().toString();
+                            d.name += "（恢复）";
+                        }
+                        store.save(d);
+                        shelf.place(d.id, folder);
                     }
                     ui.post(() -> {
                         if (isDestroyed()) return;
-                        if (request == RESTORE) openDoc(d, true);
-                        else board.merge(d);
+                        if (request == RESTORE) {
+                            openDoc(d, true);
+                            library.hide();
+                        } else if (!isBlank()) board.merge(d);
                     });
                 } catch (Exception e) {
                     ui.post(() -> toast("文件无法识别或已损坏"));
@@ -1142,7 +1198,7 @@ public class MainActivity extends Activity {
     }
 
     boolean handleDrop(DragEvent event) {
-        if (board == null || board.doc == null || event == null) return false;
+        if (board == null || board.doc == null || isBlank() || event == null) return false;
         ClipData clip = event.getClipData();
         if (clip == null || clip.getItemCount() == 0) return false;
         float wx = board.screenToWorldX(event.getX());
@@ -1165,7 +1221,20 @@ public class MainActivity extends Activity {
 
     void handleShareIntent(Intent intent) {
         if (intent == null || board == null || board.doc == null) return;
+        if (updater != null && updater.handle(intent)) return;
         String action = intent.getAction();
+        if (ACTION_USB_PASTE.equals(action) || Intent.ACTION_SEND.equals(action)
+                || Intent.ACTION_SEND_MULTIPLE.equals(action)) {
+            if (isBlank()) {
+                // 先记下来，打开笔记后再插入
+                held.add(new Intent(intent));
+                intent.setAction(Intent.ACTION_MAIN);
+                toast("先打开一个笔记，内容会插进去");
+                return;
+            }
+            Pop.closeAll(this);
+            library.hide();
+        }
         if (ACTION_USB_PASTE.equals(action)) {
             String fileName = intent.getStringExtra("file");
             intent.setAction(Intent.ACTION_MAIN);
@@ -1495,7 +1564,7 @@ public class MainActivity extends Activity {
                 + "手指点分支展开或折叠，长按节点可修改、增删、粘贴、调序、移动和锁定；手指长按画布空白处可直接粘贴剪贴板中的文字或图片，长按文字批注可编辑、改色或复制。也支持从分屏/相册直接拖入图片或文字，或通过系统「分享 → 枝墨笔记」快速插入。\n\n"
                 + "归属：笔迹会自动跟随附近节点；锁定节点后，新笔迹固定归属该节点。\n\n"
                 + "拖出矩形框选，拖框内移动，拖蓝色角点缩放。从浮条的「绑定节点」拖到目标，变绿后松手。也可先点绑定，再点目标。批注位置不变。\n\n"
-                + "文件：笔记自动保存在本机。请定期“导出备份”，卸载应用会删除本机数据。")
+                + "文件：点「文件」进入文件夹和笔记封面，底部＋新建；长按可多选或拖进文件夹；删除先进回收站。点左上角标题可重命名、移动、导出备份或并排合并。笔记自动保存在本机，请定期导出备份，卸载应用会删除本机数据。")
                 .setPositiveButton("知道了", null).show();
     }
 }

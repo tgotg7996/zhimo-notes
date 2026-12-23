@@ -1,5 +1,7 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="cn.zhimo.study" android:versionName="0.5.2" android:versionCode="10">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="cn.zhimo.study" android:versionName="0.6.0" android:versionCode="11">
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION"/>
     <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
     <application android:label="枝墨笔记" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round" android:enableOnBackInvokedCallback="false" android:allowBackup="false" android:hardwareAccelerated="true" android:theme="@style/ThemeApp" android:supportsRtl="true">
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop" android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|uiMode|density">
@@ -23,5 +25,11 @@
                 <data android:mimeType="image/*"/>
             </intent-filter>
         </activity>
+        <receiver android:name="cn.zhimo.study.Updater$Result" android:exported="false"/>
+        <receiver android:name="cn.zhimo.study.Updater$Replaced" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

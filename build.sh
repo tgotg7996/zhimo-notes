@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 export JAVA_HOME="${JAVA_HOME_17:-$(/usr/libexec/java_home -v17)}"
 export PATH="$JAVA_HOME/bin:$PATH"
-sdk=${ANDROID_HOME:-/tmp/os85android}
+sdk=${ANDROID_HOME:-$HOME/.zhimo-build}
 bt=${BUILD_TOOLS:-$sdk/build-tools/35.0.0}
 [ -x "$bt/aapt2" ] || bt="$sdk/android-15"
 jar="${ANDROID_JAR:-$sdk/platforms/android-35/android.jar}"
@@ -18,9 +18,11 @@ if [ "${QA:-0}" = 1 ]; then
   sed -e 's/package="cn.zhimo.study"/package="cn.zhimo.study.qa"/' \
       -e 's/android:name=".MainActivity"/android:name="cn.zhimo.study.MainActivity"/' \
       -e 's/android:label="枝墨笔记"/android:label="枝墨测试"/' \
+      -e '/android.intent.category.LAUNCHER/d' \
       -e 's#</manifest>#<instrumentation android:name="cn.zhimo.study.QA" android:targetPackage="cn.zhimo.study.qa"/></manifest>#' AndroidManifest.xml > "$manifest"
   extra=(tests/QA.java)
-  dest="/tmp/os85android/test.apk"
+  dest="$HOME/.zhimo-build/test.apk"
+  mkdir -p "$HOME/.zhimo-build"
 fi
 mkdir -p "$work/classes" "$work/dex"
 "$bt/aapt2" compile --dir res -o "$work/r.zip"
@@ -40,3 +42,12 @@ fi
 "$bt/apksigner" verify "$work/signed.apk"
 cp "$work/signed.apk" "$dest"
 ls -lh "$dest"
+# 正式包顺手归档（同版本覆盖）；源码 zip 不含签名材料
+if [ "${QA:-0}" != 1 ]; then
+  ver=$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' AndroidManifest.xml)
+  mkdir -p 历史版本
+  cp "$dest" "历史版本/枝墨笔记-${ver}.apk"
+  zip -q -r "$work/src.zip" src res assets tests AndroidManifest.xml README.md ./*.sh -x '*.DS_Store'
+  mv -f "$work/src.zip" "历史版本/枝墨笔记-${ver}-源码.zip"
+  echo "已归档到 历史版本/（${ver}）"
+fi
