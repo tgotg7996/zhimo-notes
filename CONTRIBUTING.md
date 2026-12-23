@@ -1,6 +1,6 @@
 # 参与开发
 
-枝墨笔记是一个纯 Java 的安卓平板应用（手写思维导图），没有第三方运行时依赖。
+枝墨笔记是一个纯 Java 的安卓平板应用（手写思维导图），没有第三方运行时依赖。代码结构见 [架构](docs/ARCHITECTURE.md)，任务到文件的对照见 [AGENTS.md](AGENTS.md)。
 
 ## 准备
 
@@ -28,13 +28,13 @@ keyPassword=...
 
 也可以用环境变量 `ZHIMO_KEYSTORE_FILE`、`ZHIMO_KEYSTORE_PASSWORD`、`ZHIMO_KEY_ALIAS`、`ZHIMO_KEY_PASSWORD`。都没给就产出未签名包。**密钥和密码不要提交到仓库。**
 
-版本号只在 `version.properties` 里改，`VERSION_NAME` 和 `VERSION_CODE` 一起改。
+版本号只在 `version.properties` 里改，`VERSION_NAME` 和 `VERSION_CODE` 一起改。发版步骤见 [发版](docs/RELEASING.md)。
 
 `scripts/` 里另有一套不经 Gradle 的脚本（aapt2 + javac + d8），是作者在 macOS 上日常迭代用的，依赖本机的工具目录。第一次参与用 Gradle 就够了。改了构建相关的东西（清单、资源、源码目录）时，注意两套都要能用。
 
 ## 测试
 
-单元测试用 JUnit4 + Robolectric，在电脑上运行，不需要设备。首次运行要联网下载 Robolectric 的安卓运行环境。
+各测试类的用途见 [测试](docs/TESTING.md)。单元测试用 JUnit4 + Robolectric，在电脑上运行，不需要设备。首次运行要联网下载 Robolectric 的安卓运行环境。
 
 ```bash
 ./gradlew testDebugUnitTest
@@ -78,6 +78,7 @@ adb shell am instrument -w cn.zhimo.study.debug.test/cn.zhimo.study.QA
 - 提交说明用中文，一句话说清改了什么，需要时在正文里补充原因。
 - 发版提交写成 `版本号：改动摘要`，例如 `0.6.5：橡皮与撤销只补画局部`。
 - 一个 PR 只做一件事。界面改动附前后截图。
+- 用户可见的改动记到 `CHANGELOG.md`。
 - 源码保持 Java 8 语法，不引入第三方运行时依赖。确实需要时先开 issue 讨论。
 - 不要提交 APK、密钥、`local.properties` 或个人笔记数据。
 
