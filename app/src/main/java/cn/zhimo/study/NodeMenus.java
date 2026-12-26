@@ -85,6 +85,7 @@ final class NodeMenus {
     }
 
     void nodeMenu(Node n) {
+        if (n.slides()) { slidesMenu(n); return; }
         ArrayList<Node> siblings = n.parent == null ? a.board.doc.roots : n.parent.kids;
         int at = siblings.indexOf(n);
         boolean hasOffset = n.parent != null && (Math.abs(n.ry) > 0.5f || Math.abs(n.rx) > 0.5f);
@@ -126,6 +127,28 @@ final class NodeMenus {
                 a.board.resetNodeOffset(n);
             } else a.dialogs.confirm("删除节点", "将删除该节点、全部下级及其笔迹和图片，可撤销。", () -> deleteNode(n));
         });
+    }
+
+    private void slidesMenu(Node n) {
+        ArrayList<String> labels = new ArrayList<>(Arrays.asList(n.collapsed ? "展开课件" : "收起课件", "编辑标题",
+                a.board.pinned == n ? "解除手动锁定" : "锁定：新笔迹归属这份课件"));
+        ArrayList<Runnable> actions = new ArrayList<>(Arrays.asList(() -> {
+            boolean old = n.collapsed;
+            a.board.edit(() -> n.collapsed = !old, () -> n.collapsed = old, n);
+        }, () -> a.dialogs.input("编辑标题", n.title, s -> {
+            String old = n.title;
+            a.board.edit(() -> n.title = s, () -> n.title = old);
+        }), () -> {
+            a.board.pinned = a.board.pinned == n ? null : n;
+            a.toolbar.status();
+        }));
+        if (Math.abs(n.ry) > .5f || Math.abs(n.rx) > .5f) {
+            labels.add("恢复默认位置");
+            actions.add(() -> a.board.resetNodeOffset(n));
+        }
+        labels.add("删除这份课件");
+        actions.add(() -> a.dialogs.confirm("删除课件", "将删除这一讲的课件图片，以及写在课件上的批注，可撤销。", () -> deleteNode(n)));
+        a.dialogs.choose(n.title, labels.toArray(new String[0]), i -> actions.get(i).run());
     }
 
     void canvasMenu(float wx, float wy) {

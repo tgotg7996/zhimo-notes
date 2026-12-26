@@ -7,6 +7,9 @@ import java.util.ArrayList;
 import java.util.UUID;
 
 class Node {
+    /** episode 取这个值的节点是「课件」：不进树形排列，带着名下的图片排在所属那一讲的最右边。旧版本会当成普通节点显示。 */
+    static final int SLIDES = -1;
+
     String id;
     String title;
     int episode;
@@ -23,6 +26,8 @@ class Node {
     Node(String title,String id){this.id=id;
         this.title = title;
     }
+
+    boolean slides() { return episode == SLIDES; }
 
     void add(Node n) {
         n.parent = this;

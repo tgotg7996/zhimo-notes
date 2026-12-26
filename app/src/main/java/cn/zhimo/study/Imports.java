@@ -260,6 +260,10 @@ final class Imports {
             a.toast("未找到推送的文件");
             return;
         }
+        if (fileName.endsWith(Slides.SUFFIX)) {
+            a.slides.open(src);
+            return;
+        }
         Doc target = a.board.doc;
         float wx = target.cx, wy = target.cy;
         boolean asText = fileName.toLowerCase(Locale.ROOT).endsWith(".txt");

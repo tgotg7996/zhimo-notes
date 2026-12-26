@@ -40,7 +40,7 @@ class BoardView extends View implements Tiles.Source {
     private final Paint cardPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final TextPaint textPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG | Paint.LINEAR_TEXT_FLAG);
     private final History history = new History();
-    private final SpatialIndex slots = new SpatialIndex();
+    final SpatialIndex slots = new SpatialIndex();
     private final HashSet<Node> shown = new HashSet<>();
     private final Ownership ownership = new Ownership(maps, shown, slots);
     /** 正被拖动或缩放的对象：画面缓存里没有它们，由 onDraw 直接画在手势位置上。 */
@@ -313,7 +313,7 @@ class BoardView extends View implements Tiles.Source {
     }
 
     private void index(Item it, double z) {
-        if (it.owner == null || shown.contains(it.owner)) slots.add(it, z);
+        if (it.owner == null || shown.contains(it.owner) && !(it.owner.slides() && it.owner.collapsed)) slots.add(it, z);
     }
 
     private float scale() { return doc.zoom * den; }
@@ -422,9 +422,9 @@ class BoardView extends View implements Tiles.Source {
         });
     }
 
-    /** 一张图片解码好了：只重画用到它的地方。 */
-    void imageReady(String name) {
-        for (Slot s : slots.all()) if (s.it.kind == 3 && name.equals(s.it.image)) spoil(s.it);
+    /** 这些图片解码好了：只重画用到它们的地方。 */
+    void imageReady(Set<String> names) {
+        for (Slot s : slots.all()) if (s.it.kind == 3 && names.contains(s.it.image)) spoil(s.it);
         postInvalidateOnAnimation();
     }
 
@@ -870,7 +870,7 @@ class BoardView extends View implements Tiles.Source {
     private void tap() {
         Node n = maps.hit(worldX, worldY, 6 / doc.zoom);
         if (n == null) return;
-        if (n.kids.isEmpty()) {
+        if (n.kids.isEmpty() && !n.slides()) {
             a.nodes.nodeMenu(n);
             return;
         }
@@ -1302,6 +1302,16 @@ class BoardView extends View implements Tiles.Source {
         HashMap<Node, Boolean> wanted = new HashMap<>();
         for (Node p = n.parent; p != null; p = p.parent) wanted.put(p, false);
         collapse(wanted);
+        if (n.slides() && getWidth() > 0) {
+            // 课件整份装进屏幕
+            RectF all = new RectF(n.x, n.y - n.h / 2, n.x + n.w, n.y + n.h / 2);
+            for (Slot s : slots.all()) if (s.it.owner == n && s.it.kind == 3) all.union(s.r);
+            doc.zoom = Math.min(1.5f, .94f * Math.min(getWidth() / den / all.width(), getHeight() / den / all.height()));
+            doc.cx = all.centerX();
+            doc.cy = all.centerY();
+            viewChanged();
+            return;
+        }
         doc.zoom = Math.max(.8f, Math.min(1.5f, doc.zoom));
         doc.cx = n.x + getWidth() / scale() * .25f;
         doc.cy = n.y;
@@ -1343,6 +1353,7 @@ class BoardView extends View implements Tiles.Source {
         collapse(wanted);
         RectF area=new RectF();
         for(Node n : maps.shown){
+            if(n.slides())continue;
             Node ancestor=n;
             while(ancestor!=null && ancestor!=first) ancestor=ancestor.parent;
             if(ancestor!=null)area.union(n.x,n.y-n.h/2,n.x+n.w+24,n.y+n.h/2);
@@ -1350,6 +1361,20 @@ class BoardView extends View implements Tiles.Source {
         if(area.isEmpty()||getWidth()==0){focus(first);return;}
         doc.zoom=Math.min(1.65f,.9f*Math.min(getWidth()/den/area.width(),getHeight()/den/area.height()));
         doc.cx=area.centerX();doc.cy=area.centerY();viewChanged();
+    }
+
+    /** 给几讲挂上课件（父节点已设好）。图片垫在已有笔迹下面，屏幕上正看着的节点不动。 */
+    void addDecks(List<Node> decks, List<Item> items) {
+        if (doc == null) return;
+        settleNow();
+        edit(() -> {
+            for (Node n : decks) n.parent.kids.add(n);
+            doc.items.addAll(0, items);
+        }, () -> {
+            for (Node n : decks) n.parent.kids.remove(n);
+            doc.items.subList(0, items.size()).clear();
+            if (decks.contains(pinned)) pinned = null;
+        }, pickAnchor());
     }
 
     void merge(Doc d) {

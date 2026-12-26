@@ -69,13 +69,14 @@ public class MainActivity extends Activity {
     private final Doc blank = new Doc("未打开笔记");
 
     static final int BLUE = 0xff1f4fd8, INK = 0xff202637;
-    static final int PICK_IMAGE = 1, EXPORT = 2, RESTORE = 3, MERGE_FILE = 4;
+    static final int PICK_IMAGE = 1, EXPORT = 2, RESTORE = 3, MERGE_FILE = 4, SLIDES = 5;
     static final String ACTION_USB_PASTE = "cn.zhimo.study.USB_PASTE";
     final Handler ui = new Handler(Looper.getMainLooper());
     final ExecutorService io = Executors.newSingleThreadExecutor();
     final Toolbar toolbar = new Toolbar(this);
     Pictures pictures;
     final Imports imports = new Imports(this);
+    final Slides slides = new Slides(this);
     final NodeMenus nodes = new NodeMenus(this);
     final Dialogs dialogs = new Dialogs(this);
     final ColorPicker colors = new ColorPicker(this);
@@ -171,7 +172,8 @@ public class MainActivity extends Activity {
                     save();
                     library.pick(shelf.read().folderOf(id), d -> board.merge(d));
                 }),
-                new Pop.Row(Art.ARCHIVE, "并排合并备份文件", () -> pickFile(MERGE_FILE, "*/*")));
+                new Pop.Row(Art.ARCHIVE, "并排合并备份文件", () -> pickFile(MERGE_FILE, "*/*")),
+                new Pop.Row(Art.COURSE, "放入课件包", () -> pickFile(SLIDES, "*/*")));
     }
 
     void restoreInto(String folder) {
@@ -274,7 +276,10 @@ public class MainActivity extends Activity {
 
     @Override public void onTrimMemory(int level) {
         super.onTrimMemory(level);
-        if (board != null && level >= TRIM_MEMORY_RUNNING_LOW) board.trim();
+        if (board != null && level >= TRIM_MEMORY_RUNNING_LOW) {
+            board.trim();
+            pictures.trim();
+        }
     }
 
     @Override protected void onStop() {
@@ -317,6 +322,7 @@ public class MainActivity extends Activity {
             if (usePending) imports.importImageAt(uri, imports.pendingPasteX, imports.pendingPasteY, null);
             else imports.importImage(uri);
         }
+        else if (request == SLIDES) slides.pick(uri);
         else if (request == EXPORT) {
             String id = getPreferences(MODE_PRIVATE).getString("exportId", null);
             if (id == null) return;

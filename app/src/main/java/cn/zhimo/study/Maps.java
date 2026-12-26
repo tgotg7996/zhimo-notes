@@ -18,6 +18,8 @@ class Maps {
     // 自动避让：只有真实二维碰撞才让位，让位量按 STEP 取整，避免每加一笔就微调一次
     private static final float NODE_SLACK = 4f, INK_SLACK = 16f, AIR = 12f, STEP = 24f;
     private static final float ATTACH_X = 160f, ATTACH_UP = 40f, ATTACH_DOWN = 72f, MAX_REACH = 2400f;
+    // 课件与本讲内容至少隔开 DECK_GAP，按 DECK_STEP 取整，笔记往右写时课件不会一笔一挪
+    private static final float DECK_GAP = 120f, DECK_STEP = 160f, DECK_AIR = 14f;
     private static final float NONE = Float.NEGATIVE_INFINITY;
     static final int NAVY = 0xFF153E75, BLUE = 0xFF3B82F6, DARK = 0xFF374151;
     private static final int[] PALETTE = {0xFF3B82F6, 0xFF10B981, 0xFFF59E0B, 0xFF8B5CF6, 0xFFEC4899};
@@ -25,7 +27,7 @@ class Maps {
     private static class Info {
         Node node;
         Info parent;
-        final ArrayList<Info> kids = new ArrayList<Info>();
+        final ArrayList<Info> kids = new ArrayList<Info>(), decks = new ArrayList<Info>();
         final ArrayList<String> lines = new ArrayList<String>();
         String title, label, number;
         int style = -1, episode, accent, fill;
@@ -37,6 +39,8 @@ class Maps {
 
     private IdentityHashMap<Node, Info> cache = new IdentityHashMap<Node, Info>();
     private final IdentityHashMap<Node, ArrayList<RectF>> notes = new IdentityHashMap<Node, ArrayList<RectF>>();
+    /** 每份课件里图片的下沿（相对课件节点）。只看图片，在课件上写批注时课件不会跟着挪。 */
+    private final IdentityHashMap<Node, Float> deep = new IdentityHashMap<Node, Float>();
 
     /** 天际线：按 x 升序、互不重叠的线段，v 为该段的极值。sign=+1 取下沿最大值，-1 取上沿最小值。 */
     private static final class Sky {
@@ -128,8 +132,9 @@ class Maps {
         shown.clear();
         infos.clear();
         notes.clear();
+        deep.clear();
         plate = null;
-        if (autoSpace) collectNotes(d.items);
+        collectNotes(d.items);
         IdentityHashMap<Node, Info> old = cache;
         cache = new IdentityHashMap<Node, Info>();
         for (Node root : d.roots) hide(root);
@@ -168,6 +173,11 @@ class Maps {
         for (int i = 0; i < items.size(); i++) {
             Item it = items.get(i);
             if (it.owner == null || it.bounds == null || it.bounds.isEmpty()) continue;
+            if (it.owner.slides()) {
+                if (it.owner.collapsed) continue;
+                Float low = deep.get(it.owner);
+                if (it.kind == 3 && (low == null || low < it.bounds.bottom)) deep.put(it.owner, it.bounds.bottom);
+            }
             ArrayList<RectF> list = notes.get(it.owner);
             if (list == null) notes.put(it.owner, list = new ArrayList<RectF>());
             list.add(it.bounds);
@@ -177,6 +187,7 @@ class Maps {
     /** 只有与节点连成一片的笔迹才占位；被改绑到远处的孤立内容跟随节点但不撑开布局。 */
     private void measureInk(Info info) {
         info.inkTop = info.inkBottom = null;
+        if (!autoSpace) return;
         ArrayList<RectF> rest = notes.get(info.node);
         if (rest == null) return;
         Node n = info.node;
@@ -212,6 +223,42 @@ class Maps {
         }
         int mid = (from + to) >>> 1;
         return Sky.merge(envelope(list, from, mid, dx, sign), envelope(list, mid, to, dx, sign), 0f, sign);
+    }
+
+    /** 这一讲的节点和笔记最右到哪里（世界坐标），不含课件。 */
+    private float edge(Info info) {
+        Node n = info.node;
+        float right = n.x + n.w + (n.kids.isEmpty() ? 0f : BUTTON_OFFSET + BUTTON_RADIUS);
+        ArrayList<RectF> list = notes.get(n);
+        if (list != null) for (RectF r : list) right = Math.max(right, n.x + r.right);
+        for (Info kid : info.kids) right = Math.max(right, edge(kid));
+        return right;
+    }
+
+    /** 课件排在本讲全部内容的右边，上下以本讲标题为中心；占的地方算作笔迹，会让相邻各讲让位。 */
+    private void placeDecks(Info info, int depth, IdentityHashMap<Node, Info> old) {
+        info.decks.clear();
+        Node n = info.node;
+        if (n.collapsed) return;
+        float right = NONE;
+        for (int i = 0; i < n.kids.size(); i++) {
+            Node k = n.kids.get(i);
+            if (!k.slides()) continue;
+            if (right == NONE) right = edge(info);
+            float x = n.x + (float) Math.ceil((right + DECK_GAP - n.x) / DECK_STEP) * DECK_STEP;
+            Info deck = measure(k, info, depth + 1, i, x, old);
+            info.decks.add(deck);
+            Float low = deep.get(k);
+            deck.push = 0f;
+            deck.offset = k.ry;
+            deck.relTop = info.relY - (low == null ? 0f : (low - k.h / 2) / 2) - deck.relY + k.ry;
+            right = edge(deck);
+            if (!autoSpace) continue;
+            info.nodeTop = Sky.merge(info.nodeTop, deck.nodeTop, deck.relTop, -1);
+            info.nodeBottom = Sky.merge(info.nodeBottom, deck.nodeBottom, deck.relTop, 1);
+            info.inkTop = Sky.merge(info.inkTop, deck.inkTop, deck.relTop - DECK_AIR, -1);
+            info.inkBottom = Sky.merge(info.inkBottom, deck.inkBottom, deck.relTop + DECK_AIR, 1);
+        }
     }
 
     /** 节点当前相对默认位置的偏移（手动或自动）。拖动调距以它为起点。 */
@@ -289,15 +336,16 @@ class Maps {
         float vgap = depth < 2 ? VGAP * 2 : VGAP;
         float own = n.h + vgap;
         info.ownHalf = own / 2f;
-        boolean noted = !notes.isEmpty();
+        boolean noted = autoSpace && !notes.isEmpty();
         Sky nodeTop = null, nodeBottom = null, inkTop = null, inkBottom = null;
         float cursor = 0f;
         if (!n.collapsed) {
             for (int i = 0; i < n.kids.size(); i++) {
+                if (n.kids.get(i).slides()) continue;
                 Info kid = measure(n.kids.get(i), info, depth + 1, i, x + n.w + HGAP, old);
                 info.kids.add(kid);
                 float over = 0f;
-                if (noted && i > 0 && (inkBottom != null || kid.inkTop != null)) {
+                if (noted && info.kids.size() > 1 && (inkBottom != null || kid.inkTop != null)) {
                     float need = Math.max(Sky.reach(inkBottom, kid.nodeTop) - NODE_SLACK,
                             Math.max(Sky.reach(nodeBottom, kid.inkTop) - NODE_SLACK,
                                     Sky.reach(inkBottom, kid.inkTop) - INK_SLACK));
@@ -335,6 +383,7 @@ class Maps {
             info.inkTop = Sky.merge(Sky.merge(null, info.inkTop, info.relY, -1), inkTop, info.kidsOffset, -1);
             info.inkBottom = Sky.merge(Sky.merge(null, info.inkBottom, info.relY, 1), inkBottom, info.kidsOffset, 1);
         } else info.nodeTop = info.nodeBottom = null;
+        placeDecks(info, depth, old);
         return info;
     }
 
@@ -352,10 +401,10 @@ class Maps {
         info.label = null;
         info.labelWidth = 0;
         info.prefix = style == CHAPTER ? 30 : 0;
-        if (info.episode > 0 && style != ROOT) {
-            info.label = (info.episode < 10 ? "P0" : "P") + info.episode;
+        if (info.episode != 0 && style != ROOT) {
+            info.label = info.episode < 0 ? "课件" : (info.episode < 10 ? "P0" : "P") + info.episode;
             int i = 1;
-            if (s.startsWith("P") || s.startsWith("p")) {
+            if (info.episode > 0 && (s.startsWith("P") || s.startsWith("p"))) {
                 while (i < s.length() && Character.isDigit(s.charAt(i))) i++;
                 if (i > 1) {
                     while (i < s.length() && " .、_-:：".indexOf(s.charAt(i)) >= 0) i++;
@@ -397,6 +446,7 @@ class Maps {
             Info kid = info.kids.get(i);
             place(kid, top + info.kidsOffset + kid.relTop + kid.node.rx);
         }
+        for (Info deck : info.decks) place(deck, top + deck.relTop + deck.node.rx);
     }
 
     void drawAdjustHandles(Canvas c, RectF viewport, float zoom, Node active, boolean cascade) {
@@ -466,14 +516,15 @@ class Maps {
             Node n = info.node;
             Plate.Cell c = cells[i] = new Plate.Cell();
             at.put(info, i);
-            c.parent = info.parent == null ? null : cells[at.get(info.parent)];
+            // 课件离得远，连线会横穿笔记，不画
+            c.parent = info.parent == null || n.slides() ? null : cells[at.get(info.parent)];
             c.x = n.x; c.y = n.y; c.w = n.w; c.h = n.h;
             c.anchor = anchor(info, n);
             c.style = info.style; c.accent = info.accent; c.fill = info.fill;
             c.size = info.size; c.lineHeight = info.lineHeight; c.prefix = info.prefix; c.labelWidth = info.labelWidth;
             c.label = info.label; c.number = info.number;
             c.lines = info.lines.toArray(new String[0]);
-            c.kids = !n.kids.isEmpty();
+            c.kids = !n.kids.isEmpty() || n.slides();
             c.collapsed = n.collapsed;
         }
         return plate = new Plate(cells);
@@ -487,7 +538,7 @@ class Maps {
         for (int i = 0; i < infos.size(); i++) {
             Info info = infos.get(i);
             Node n = info.node;
-            if (n.kids.isEmpty()) continue;
+            if (n.kids.isEmpty() && !n.slides()) continue;
             float dx = x - (n.x + n.w + BUTTON_OFFSET), dy = y - anchor(info, n);
             float d = dx * dx + dy * dy;
             if (x > n.x + n.w && d <= distance) {

@@ -12,6 +12,7 @@
 | 工具栏按钮、高亮和文字状态 | `Toolbar.java` | 文字没变不要 `setText`，否则整条重排 |
 | 图片缓存与解码 | `Pictures.java` | 解码在后台线程，好了通知画布局部补画 |
 | 粘贴、拖入、分享、收件箱导入 | `Imports.java`、`ClipPaste.java` | 外部输入要限制大小、校验文件名 |
+| 课件包：读包、备份、摆成方阵 | `Slides.java` | 课件节点是 `episode == Node.SLIDES`，位置由 `Maps.placeDecks` 算；跑 `LabSlides` |
 | 长按菜单、节点增删移动 | `NodeMenus.java` | 结构修改走画布的 `edit(forward, backward, ref)`，否则撤销不了 |
 | 取色器 | `ColorPicker.java` | |
 | 通用输入框、确认框、帮助文字 | `Dialogs.java` | 改了交互要同步 `help()` 和 `docs/USER_GUIDE.md` |
@@ -66,7 +67,7 @@ scripts/test-update-script.sh         # 用假 adb 自测更新脚本，约 4 �
 scripts/device-test.sh                # 真机测试（需平板）；会改写 docs/device-test-log.txt
 scripts/update-tablet.sh --build      # 构建并送到平板；加 --now 立即安装（先征得用户同意）
 scripts/update-tablet.sh --dry-run    # 只看步骤
-scripts/push-clipboard.sh             # 把电脑剪贴板推到平板画布
+scripts/push-clipboard.sh             # 把电脑剪贴板推到平板画布；也能推图片文件和 .slides.zip 课件包
 ```
 
 - `scripts/test.sh` 需要本机备好 `~/.zhimo-build/lab/`（依赖 jar 和 Robolectric 的系统镜像）；没有就用 Gradle。
@@ -87,6 +88,7 @@ scripts/push-clipboard.sh             # 把电脑剪贴板推到平板画布
 - Mac 上是软件渲染，测不出显卡与 CPU 抗锯齿的差别。画面手感要上平板验证。
 - 铅笔颗粒按画布原点对齐，不要改成按节点对齐，否则落定时颗粒会跳。
 - 除缩放手势外屏幕原点取整，保证小块与像素一一对应；不取整字迹会发虚。
+- 课件节点（`Node.slides()`）在 `kids` 里，但不参与树形排列，也没有连线。遍历子节点算排版、范围时要跳过它。
 - `Item.pts` 在 `copy()` 和 `Store.snapshot` 里是共享数组，改点要先 `clone()`。
 - 有归属节点的 `Item` 坐标是相对节点的，查询和绘制要加上节点位置（`world()`、`Slot.ox/oy`）。
 - 彻底删除过的笔记记在 `Shelf.purged`，任何保存路径都要跳过它。
@@ -98,5 +100,5 @@ scripts/push-clipboard.sh             # 把电脑剪贴板推到平板画布
 - 中文提交说明，一句话说清改了什么，需要时正文补原因。
 - 发版提交写成 `版本号：改动摘要`。
 - 改笔迹渲染相关代码，提交前 `LabWet`、`LabSteady`、`LabErase` 必须通过。
-- 不提交 APK、密钥、`local.properties`、`keystore.properties`、个人笔记数据。
+- 不提交 APK、密钥、`local.properties`、`keystore.properties`、个人笔记数据、课件截图等第三方内容。
 - 用户可见的改动记到 `CHANGELOG.md`。版本号怎么升见 [发版](docs/RELEASING.md)。

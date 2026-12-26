@@ -31,6 +31,7 @@ JOBS=2 scripts/test.sh                 # 降低并行度（默认 6）
 | `LabSteady` | 模拟多种笔画，已画到屏幕上的墨在书写中和抬笔后是否收缩 |
 | `LabSettle` | 抬笔那一帧和自动避让前后，已有笔迹在屏幕上有没有移动 |
 | `LabErase` | 密集批注上擦除的耗时；局部补画与整屏重画一致；手掌误触 |
+| `LabSlides` | 课件包：确认、备份、放入，排在笔记右边、各讲不重叠，收起、批注归属、撤销、重复导入、坏包 |
 | `LabTiles` | 画面缓存的后台线程路径：平移缩放途中没有空白、不多画，停下后与整屏重画一致 |
 | `LabShelf` | 文件夹索引：移动、防环、回收站、损坏回退、索引缺失 |
 | `LabLibFlow` | 文件界面的点击流程：新建、移动、删除、恢复、返回、合并挑选 |
@@ -44,7 +45,7 @@ JOBS=2 scripts/test.sh                 # 降低并行度（默认 6）
 
 公共代码：`Kit`（真实触摸事件、等后台任务、截图）、`Sim`（240Hz 手写模拟）、`UpdateKit`（假签名和投递文件）。
 
-改了落笔、抬笔、笔迹造型、增量绘制、擦除或重绘区域，至少跑 `LabWet`、`LabSteady`、`LabErase`、`LabSettle`。改了 `Tiles` 跑 `LabTiles`。
+改了落笔、抬笔、笔迹造型、增量绘制、擦除或重绘区域，至少跑 `LabWet`、`LabSteady`、`LabErase`、`LabSettle`。改了 `Tiles` 跑 `LabTiles`。改了 `Maps` 或 `Slides` 跑 `LabSlides`。
 
 ## 真机测试
 

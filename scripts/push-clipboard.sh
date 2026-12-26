@@ -44,6 +44,7 @@ push_one() {
   ext="$(printf '%s' "$ext" | tr '[:upper:]' '[:lower:]')"
   local stamp
   stamp="$(date +%s)_$$_$RANDOM"
+  [ "$kind" != "slides" ] || ext="slides.zip"
   local remote="clip_${stamp}.${ext}"
   local inbox="/sdcard/Android/data/${PKG}/cache/inbox"
 
@@ -66,6 +67,8 @@ push_one() {
 
   if [ "$kind" = "text" ]; then
     notify "已将文字推送到平板枝墨笔记"
+  elif [ "$kind" = "slides" ]; then
+    notify "课件包已送到平板，请在枝墨笔记里点「放入」"
   else
     notify "已将图片推送到平板枝墨笔记"
   fi
@@ -90,6 +93,12 @@ if [ "$#" -gt 0 ]; then
         else
           push_one "$arg" "image"
         fi
+        ;;
+      zip)
+        case "$arg" in
+          *.slides.zip) push_one "$arg" "slides" ;;
+          *) notify "只支持 .slides.zip 课件包：$(basename "$arg")"; exit 1 ;;
+        esac
         ;;
       *)
         notify "不支持的文件类型：$(basename "$arg")"
